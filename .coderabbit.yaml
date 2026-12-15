@@ -1,0 +1,50 @@
+# CodeRabbit — Home Assistant custom integration
+# Docs: https://docs.coderabbit.ai/reference/configuration
+#
+# Voraussetzung: GitHub-App „CodeRabbit“ für dieses Repo installieren:
+# https://github.com/apps/coderabbitai/installations/new
+
+language: de-DE
+
+reviews:
+  profile: chill
+  request_changes_workflow: true
+  high_level_summary: true
+  poem: false
+  review_status: true
+
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - ".*"
+
+  path_filters:
+    - "!**/__pycache__/**"
+    - "!**/.venv/**"
+    - "!**/.ruff_cache/**"
+    - "!**/.pytest_cache/**"
+    - "!**/brand/**"
+
+  path_instructions:
+    - path: "custom_components/**/*.py"
+      instructions: |
+        Home Assistant Custom Integration (HACS). Folge den HA-Integrationsmustern:
+        Config Entries, DataUpdateCoordinator, Entity-Unique-IDs stabil halten.
+        Keine Secrets loggen; keine stillen Fallbacks/Dummy-Werte.
+        Manifest-Keys: domain, name, danach alphabetisch.
+    - path: "tests/**/*.py"
+      instructions: |
+        Pytest mit pytest-homeassistant. Asynchrone Tests korrekt awaited;
+        keine Netzwerk-Calls ohne Mock.
+
+  tools:
+    opengrep:
+      enabled: true
+
+  pre_merge_checks:
+    docstrings:
+      mode: off
+
+chat:
+  auto_reply: true
