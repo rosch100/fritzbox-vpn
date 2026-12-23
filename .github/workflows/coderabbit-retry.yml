@@ -1,0 +1,91 @@
+# Re-triggers CodeRabbit on open PRs whose review was skipped due to its rate
+# limit. CodeRabbit has no built-in retry and ignores comments from
+# github-actions[bot], so this uses a fine-grained PAT stored in the repo
+# secret CODERABBIT_TRIGGER_TOKEN (Pull requests + Issues: Read & write).
+# Without the secret the job logs a notice and exits successfully.
+name: CodeRabbit retry
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
+concurrency:
+  group: coderabbit-retry
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    name: Retry rate-limited CodeRabbit reviews
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Re-request CodeRabbit review after rate limit
+        env:
+          GH_TOKEN: ${{ secrets.CODERABBIT_TRIGGER_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "CODERABBIT_TRIGGER_TOKEN is not configured; skipping CodeRabbit retry."
+            exit 0
+          fi
+          python3 - <<'PY'
+          import json, os, re, subprocess
+          from datetime import datetime, timedelta, timezone
+
+          repo = os.environ["REPO"]
+          bot = "coderabbitai[bot]"
+          marker = "<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->"
+
+          def api(path):
+              out = subprocess.run(["gh", "api", "--paginate", "--slurp", path],
+                                   check=True, capture_output=True, text=True).stdout
+              return [item for page in json.loads(out) for item in page]
+
+          def ts(value):
+              return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+          now = datetime.now(timezone.utc)
+          pulls = [p for p in api(f"repos/{repo}/pulls?state=open&per_page=50")
+                   if not p["draft"] and (p["head"]["repo"] or {}).get("full_name") == repo]
+          for pr in pulls:
+              num, sha = pr["number"], pr["head"]["sha"]
+              reviews = api(f"repos/{repo}/pulls/{num}/reviews?per_page=100")
+              if any(r["user"]["login"] == bot and r["state"] == "APPROVED"
+                     and r.get("commit_id") == sha for r in reviews):
+                  print(f"#{num}: already approved by CodeRabbit on {sha[:7]}; skip")
+                  continue
+              comments = api(f"repos/{repo}/issues/{num}/comments?per_page=100")
+              limited = [c for c in comments
+                         if c["user"]["login"] == bot and marker in (c["body"] or "")]
+              if not limited:
+                  print(f"#{num}: no rate-limit comment; skip")
+                  continue
+              last = max(limited, key=lambda c: c["created_at"])
+              since = ts(last["created_at"])
+              newer = [c for c in comments if ts(c["created_at"]) > since and (
+                  "@coderabbitai review" in (c["body"] or "")
+                  or (c["user"]["login"] == bot and marker not in (c["body"] or "")))]
+              newer_reviews = [r for r in reviews if r["user"]["login"] == bot
+                               and r.get("submitted_at") and ts(r["submitted_at"]) > since]
+              if newer or newer_reviews:
+                  print(f"#{num}: review already re-requested or done; skip")
+                  continue
+              body = last["body"] or ""
+              m = re.search(r"Next included review available in (\d+)\s+minute", body)
+              s = re.search(r"(\d+)\s+second", body)
+              wait = int(m.group(1)) * 60 + (int(s.group(1)) if s else 0) if m else 35 * 60
+              ready_at = since + timedelta(seconds=wait + 60)
+              if now >= ready_at:
+                  subprocess.run(["gh", "pr", "comment", str(num), "-R", repo,
+                                  "--body", "@coderabbitai review"], check=True)
+                  print(f"#{num}: posted '@coderabbitai review' (rate limit expired {ready_at.isoformat()})")
+              else:
+                  print(f"#{num}: rate limited; waiting until {ready_at.isoformat()}")
+          PY
