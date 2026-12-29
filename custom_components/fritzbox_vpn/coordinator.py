@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
+import re
 import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
@@ -450,8 +451,18 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
                 )
 
     def _is_auth_error(self, error: Exception) -> bool:
-        """True if error message indicates credential/authentication failure."""
-        return any(ind in str(error).lower() for ind in AUTH_INDICATORS)
+        """True if error message indicates credential/authentication failure.
+
+        Transient HTTP 5xx login failures ("Login failed: 502") are not
+        auth errors: they must stay on the retry path (UpdateFailed)
+        instead of ending automatic polls via reauth.
+        """
+        message = str(error).lower()
+        if re.search(
+            r"(?:login failed|failed to get login page):\s*5\d\d\b", message
+        ):
+            return False
+        return any(ind in message for ind in AUTH_INDICATORS)
 
     def _prepare_session_for_retry(self, error: Exception) -> None:
         """Drop cached SID/protocol after transient failures so the next poll recovers."""
