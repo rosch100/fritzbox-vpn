@@ -6,7 +6,9 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any, TypeVar
 
+from fritzboxvpn import FritzBoxVPNSession
 from fritzboxvpn.const import DEFAULT_TIMEOUT
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from requests.exceptions import ConnectionError as RequestsConnectionError
 from requests.exceptions import Timeout as RequestsTimeout
 
@@ -67,9 +69,6 @@ class FritzConnectionVPNSession:
             return
 
         if self._include_ipsec:
-            from fritzboxvpn import FritzBoxVPNSession
-            from homeassistant.helpers.aiohttp_client import async_get_clientsession
-
             self._fallback_session = FritzBoxVPNSession(
                 async_get_clientsession(self._hass),
                 self._host,
@@ -91,11 +90,6 @@ class FritzConnectionVPNSession:
         except ModuleNotFoundError:
             # Some fritzconnection builds ship without the WireGuard module.
             # In that case fall back to the integration's fritzboxvpn library.
-            from fritzboxvpn import FritzBoxVPNSession
-            from homeassistant.helpers.aiohttp_client import (
-                async_get_clientsession,
-            )
-
             protocol = "https" if self._use_tls else "http"
             self._fallback_session = FritzBoxVPNSession(
                 async_get_clientsession(self._hass),

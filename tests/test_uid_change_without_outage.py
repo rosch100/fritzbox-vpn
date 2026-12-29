@@ -314,36 +314,6 @@ async def test_legacy_only_device_merges_on_platform_setup(
     assert len(connection_devices) == 1
 
 
-def test_get_connection_device_legacy_registry_without_scoped_api() -> None:
-    """HA releases before the scoped device APIs use the direct lookup."""
-
-    class LegacyRegistry:
-        def async_get_device(self, *, identifiers):
-            return (
-                "legacy-device"
-                if identifiers == {(DOMAIN, "entry-1", "uid-1")}
-                else None
-            )
-
-    registry = LegacyRegistry()
-    assert get_connection_device(registry, "entry-1", "uid-1") == "legacy-device"
-    assert get_connection_device(registry, "entry-1", "missing") is None
-
-
-def test_get_connection_device_scoped_miss_without_plural_lookup() -> None:
-    """Scoped miss + no plural lookup still falls back to the direct lookup."""
-
-    class ScopedOnlyRegistry:
-        def async_get_device_by_identifier(self, identifier, config_entry_id):
-            return None
-
-        def async_get_device(self, *, identifiers):
-            return "legacy-device"
-
-    registry = ScopedOnlyRegistry()
-    assert get_connection_device(registry, "entry-1", "uid-1") == "legacy-device"
-
-
 def test_get_connection_device_plural_miss_skips_legacy_lookup() -> None:
     """A plural miss returns None without touching the deprecated lookup."""
 

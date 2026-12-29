@@ -121,29 +121,21 @@ def connection_device_identifiers(entry_id: str, uid: str) -> set[tuple[str, ...
 def get_connection_device(
     device_registry: dr.DeviceRegistry, entry_id: str, uid: str
 ) -> dr.DeviceEntry | None:
-    """Device for a connection UID via the scoped lookup (legacy fallback).
+    """Device for a connection UID via the scoped lookup.
 
-    The scoped APIs exist only from newer Home Assistant releases than the
-    configured minimum (hacs.json), so availability is probed instead of
-    assumed; on older releases the direct legacy lookup is used.
+    Both scoped APIs exist since HA 2026.8, the configured minimum in
+    hacs.json, so they are called directly without availability probes.
+    Devices registered by older releases carry the legacy
+    (domain, entry_id, uid) identifier shape; the second lookup finds
+    those pre-migration devices by their exact tuple values.
     """
-    get_by_identifier = getattr(device_registry, "async_get_device_by_identifier", None)
-    if get_by_identifier is not None:
-        device = get_by_identifier((DOMAIN, uid), entry_id)
-        if device is not None:
-            return device
-        # Legacy 3-tuple shape from older releases; registry matching is by
-        # exact tuple values, so this finds pre-migration devices as-is.
-        get_devices = getattr(device_registry, "async_get_devices", None)
-        if get_devices is not None:
-            legacy = get_devices(
-                identifiers={(DOMAIN, entry_id, uid)}, config_entry_id=entry_id
-            )
-            return legacy[0] if legacy else None
-    get_device = getattr(device_registry, "async_get_device", None)
-    if get_device is None:
-        return None
-    return get_device(identifiers={(DOMAIN, entry_id, uid)})
+    device = device_registry.async_get_device_by_identifier((DOMAIN, uid), entry_id)
+    if device is not None:
+        return device
+    legacy = device_registry.async_get_devices(
+        identifiers={(DOMAIN, entry_id, uid)}, config_entry_id=entry_id
+    )
+    return legacy[0] if legacy else None
 
 
 def _connection_uid_on_device(device: dr.DeviceEntry, entry_id: str) -> str | None:

@@ -26,10 +26,12 @@ def test_ipsec_uses_library_session_even_when_fritzconnection_exists() -> None:
     client = MagicMock()
     with (
         patch(
-            "homeassistant.helpers.aiohttp_client.async_get_clientsession",
+            "custom_components.fritzbox_vpn.fritzconnection_session.async_get_clientsession",
             return_value=client,
         ),
-        patch("fritzboxvpn.FritzBoxVPNSession") as session_class,
+        patch(
+            "custom_components.fritzbox_vpn.fritzconnection_session.FritzBoxVPNSession"
+        ) as session_class,
     ):
         session._ensure_client()
     session_class.assert_called_once_with(
@@ -127,11 +129,11 @@ def test_ensure_client_falls_back_to_fritzboxvpn_without_warning(
             },
         ),
         patch(
-            "fritzboxvpn.FritzBoxVPNSession",
+            "custom_components.fritzbox_vpn.fritzconnection_session.FritzBoxVPNSession",
             return_value=fake_fallback,
         ) as fallback_cls,
         patch(
-            "homeassistant.helpers.aiohttp_client.async_get_clientsession",
+            "custom_components.fritzbox_vpn.fritzconnection_session.async_get_clientsession",
             return_value=clientsession,
         ),
         caplog.at_level(logging.INFO),

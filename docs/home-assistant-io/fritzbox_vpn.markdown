@@ -26,7 +26,7 @@ related:
     title: Enabling or disabling entities
 ---
 
-The **Fritz!Box VPN** {% term integration %} controls **WireGuard VPN** connections and, where the FRITZ!OS VPN REST API exposes them, **IPSec user VPN** connections configured on an [AVM FRITZ!Box](https://en.fritz.com/products/fritzbox/) router. Each VPN connection appears as its own device with a switch, status sensors, and a connectivity binary sensor.
+The **Fritz!Box VPN** {% term integration %} controls **WireGuard VPN** connections and, where the FRITZ!OS VPN REST API exposes them, **IPSec user VPN** connections configured on an [AVM FRITZ!Box](https://en.fritz.com/products/fritzbox/) router. Each VPN connection appears as its own device with a switch, status sensors, and a connectivity binary sensor. Device names show the protocol in brackets — for example `Office (WireGuard)` or `Phone (IPSec)` — and every connection entity carries a `vpn_protocol` attribute.
 
 {% important %}
 **TR-064** (_Permit access for apps_) must be enabled on the FRITZ!Box under **Home Network** > **Network** > **Network settings** > **Access Settings in the Home Network**. Without TR-064, login to the web UI API fails.

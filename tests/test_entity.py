@@ -3,7 +3,11 @@
 from unittest.mock import MagicMock
 
 import pytest
-from custom_components.fritzbox_vpn.const import DOMAIN, UNIQUE_ID_SUFFIX_SWITCH
+from custom_components.fritzbox_vpn.const import (
+    DOMAIN,
+    UNIQUE_ID_SUFFIX_SWITCH,
+    connection_device_name,
+)
 from custom_components.fritzbox_vpn.entity import (
     connection_available,
     connection_data,
@@ -96,6 +100,19 @@ def test_vpn_device_info_requires_parent_id_for_via_device_id() -> None:
     entry.entry_id = "entry-1"
     with pytest.raises(HomeAssistantError, match="parent device"):
         vpn_device_info(entry, "conn-abc", MOCK_VPN_CONNECTIONS["conn-abc"], None)
+
+
+def test_connection_device_name_falls_back_when_name_missing() -> None:
+    """Missing/None box names fall back to the unknown placeholder."""
+    assert connection_device_name({"access_type": "2"}) == "Unknown (IPSec)"
+    assert (
+        connection_device_name({"name": None, "access_type": "2"}) == "Unknown (IPSec)"
+    )
+    assert (
+        connection_device_name({"name": "", "access_type": "4"})
+        == "Unknown (WireGuard)"
+    )
+    assert connection_device_name(None) == "Unknown"
 
 
 def test_vpn_protocol_label_mapping() -> None:

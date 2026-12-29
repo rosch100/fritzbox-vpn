@@ -6,6 +6,7 @@ import pytest
 from custom_components.fritzbox_vpn.config_flow import ConfigFlow
 from custom_components.fritzbox_vpn.const import DOMAIN
 from homeassistant.config_entries import SOURCE_SSDP
+from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.service_info.ssdp import (
@@ -13,6 +14,7 @@ from homeassistant.helpers.service_info.ssdp import (
     ATTR_UPNP_UDN,
     SsdpServiceInfo,
 )
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 MOCK_DEVICE_UUID = "2f402f80-da79-4e15-8e7b-4b6b6b6b6b6b"
 MOCK_UDN = f"uuid:{MOCK_DEVICE_UUID}"
@@ -79,6 +81,36 @@ async def test_ssdp_aborts_when_already_configured(hass: HomeAssistant) -> None:
         new=AsyncMock(
             return_value={"host": MOCK_HOST, "username": "u", "password": "p"},
         ),
+    ):
+        result = await flow.async_step_ssdp(_router_discovery())
+
+    assert result["type"] == FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
+@pytest.mark.asyncio
+async def test_ssdp_aborts_when_host_already_configured(hass: HomeAssistant) -> None:
+    """SSDP aborts when a fritzbox_vpn entry for the host already exists.
+
+    Entries without a unique_id (manual/pre-SSDP) are no longer missed:
+    the host-based guard fires even without credentials from another
+    Fritz integration.
+    """
+    existing = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_HOST: MOCK_HOST, CONF_USERNAME: "u", CONF_PASSWORD: "p"},
+    )
+    existing.add_to_hass(hass)
+    flow = ConfigFlow()
+    flow.hass = hass
+    flow.handler = DOMAIN
+    flow.context = {"source": SOURCE_SSDP}
+    flow.flow_id = "ssdp-test-flow"
+    hass.config_entries.flow._progress[flow.flow_id] = flow
+
+    with patch(
+        "custom_components.fritzbox_vpn.config_flow.get_existing_fritz_config",
+        new=AsyncMock(return_value=None),
     ):
         result = await flow.async_step_ssdp(_router_discovery())
 

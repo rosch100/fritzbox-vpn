@@ -156,7 +156,7 @@ def connection_device_name(connection_payload: Mapping[str, Any] | None) -> str:
     """Device display name with protocol suffix, e.g. ``Office (IPSec)``."""
     name = DEFAULT_NAME_UNKNOWN
     if connection_payload is not None:
-        name = connection_payload.get(API_KEY_NAME, DEFAULT_NAME_UNKNOWN)
+        name = connection_payload.get(API_KEY_NAME) or DEFAULT_NAME_UNKNOWN
     protocol = vpn_protocol_label(connection_payload)
     if protocol is not None:
         return f"{name} ({protocol})"
