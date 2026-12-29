@@ -117,6 +117,47 @@ async def test_user_flow_aborts_for_duplicate_host(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.asyncio
+async def test_user_flow_shows_form_when_autoconfig_host_configured(
+    hass: HomeAssistant,
+) -> None:
+    """Autoconfig for an already-configured host shows the form, no abort."""
+    existing_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_HOST: MOCK_HOST,
+            CONF_USERNAME: MOCK_USERNAME,
+            CONF_PASSWORD: MOCK_PASSWORD,
+        },
+    )
+    existing_entry.add_to_hass(hass)
+    existing_config = {
+        CONF_HOST: MOCK_HOST,
+        CONF_USERNAME: MOCK_USERNAME,
+        CONF_PASSWORD: MOCK_PASSWORD,
+    }
+    validate_input = AsyncMock(
+        return_value={"title": f"Fritz!Box VPN ({MOCK_HOST})"}
+    )
+    with (
+        patch(
+            "custom_components.fritzbox_vpn.config_flow.get_existing_fritz_config",
+            new=AsyncMock(return_value=existing_config),
+        ),
+        patch(
+            "custom_components.fritzbox_vpn.flow_forms.validate_input",
+            new=validate_input,
+        ),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_USER}
+        )
+
+    assert result["type"] == FlowResultType.FORM
+    assert result["step_id"] == "user"
+    validate_input.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_user_flow_invalid_auth(hass: HomeAssistant) -> None:
     """User flow shows invalid_auth when validation fails."""
     with (

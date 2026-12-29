@@ -128,11 +128,18 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 has_host = bool(self._existing_config.get(CONF_HOST))
                 has_username = bool(self._existing_config.get(CONF_USERNAME))
                 has_password = bool(password_from_sources(self._existing_config))
-                if has_host and has_username and has_password:
-                    if _configured_entry_for_host(
+                if (
+                    has_host
+                    and has_username
+                    and has_password
+                    and not _configured_entry_for_host(
                         self.hass, self._existing_config[CONF_HOST]
-                    ):
-                        return self.async_abort(reason="already_configured")
+                    )
+                ):
+                    # Already configured for this host: skip autoconfig and
+                    # show the manual form below (prefilled). The submit
+                    # guard still aborts true duplicates for this host,
+                    # while other hosts stay settable via the form.
                     try:
                         info = await flow_forms.validate_input(
                             self.hass, self._existing_config
