@@ -58,6 +58,8 @@ class FritzConnectionVPNSession:
         self._fwg: FritzWireguard | None = None  # type: ignore[name-defined]
         self._fallback_session: Any | None = None
 
+        self._box_info_cache: dict[str, str] | None = None
+
     def _ensure_client(self) -> None:
         if (
             self._mode == "fritzconnection"
@@ -153,6 +155,7 @@ class FritzConnectionVPNSession:
         self._fc = None
         self._fwg = None
         self._use_tls = True
+        self._box_info_cache = None
         # Keep mode/fallback; only the active transport cache is cleared.
 
     def _get_vpn_connections_sync(self) -> dict[str, Any]:
@@ -251,27 +254,72 @@ class FritzConnectionVPNSession:
             auth_as_value_error=True,
         )
 
-    def _get_box_info_sync(self) -> dict[str, str]:
-        """Model name and FRITZ!OS version from the loaded device description.
-
-        Reads only in-memory attributes of the already-initialized client;
-        no network call and no client bootstrap (mirrors async_close).
-        """
-        if self._fc is None:
-            return {}
+    @staticmethod
+    def _read_box_info(fc: Any) -> dict[str, str]:
+        """Model/OS version from a FritzConnection client's loaded description."""
         info: dict[str, str] = {}
-        model = str(getattr(self._fc, "modelname", "") or "").strip()
+        model = str(getattr(fc, "modelname", "") or "").strip()
         if model:
             info["model"] = model
-        os_version = str(getattr(self._fc, "system_version", "") or "").strip()
+        os_version = str(getattr(fc, "system_version", "") or "").strip()
         if os_version:
             info["os_version"] = os_version
         return info
 
-    async def async_get_box_info(self) -> dict[str, str]:
-        """Box model/OS version if a fritzconnection client is initialized."""
-        if self._fc is None:
+    def _get_box_info_sync(self) -> dict[str, str]:
+        """Box info from fritzconnection, fetching metadata once if needed.
+
+        With an initialized FritzConnection client the in-memory device
+        description is read directly. In library (fritzboxvpn) mode no
+        such client exists, so one is built here — in the executor —
+        purely to read the description; that result is cached for the
+        session lifetime. Failures are not cached and retry next poll.
+        """
+        if self._fc is not None:
+            return self._read_box_info(self._fc)
+        if self._fallback_session is None:
             return {}
+        if self._box_info_cache is not None:
+            return dict(self._box_info_cache)
+        info = self._fetch_box_info_via_fritzconnection_sync()
+        if info:
+            self._box_info_cache = info
+        return info
+
+    def _fetch_box_info_via_fritzconnection_sync(self) -> dict[str, str]:
+        """Read-only FritzConnection lookup for model/OS metadata (executor)."""
+        try:
+            from fritzconnection import FritzConnection  # type: ignore
+        except ModuleNotFoundError:
+            _LOGGER.debug(
+                "fritzconnection unavailable; no box metadata for host %s",
+                self._host,
+            )
+            return {}
+        fc = None
+        try:
+            fc = FritzConnection(
+                address=self._host,
+                user=self._username or None,
+                password=self._password,
+                timeout=float(DEFAULT_TIMEOUT),
+                use_tls=self._use_tls,
+            )
+            return self._read_box_info(fc)
+        except Exception:  # pragma: no cover - best-effort cleanup
+            _LOGGER.debug("Box metadata lookup failed", exc_info=True)
+            return {}
+        finally:
+            if fc is not None:
+                try:
+                    fc.session.close()
+                except Exception:  # pragma: no cover - best-effort cleanup
+                    _LOGGER.debug("Error closing metadata session", exc_info=True)
+
+    async def async_get_box_info(self) -> dict[str, str]:
+        """Box model/OS version; fetched via fritzconnection when needed."""
+        if self._box_info_cache is not None:
+            return dict(self._box_info_cache)
         return await self._hass.async_add_executor_job(self._get_box_info_sync)
 
     async def async_toggle_vpn(self, connection_uid: str, enable: bool) -> bool:

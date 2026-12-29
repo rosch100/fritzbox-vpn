@@ -41,6 +41,39 @@ def test_ipsec_uses_library_session_even_when_fritzconnection_exists() -> None:
 
 
 @pytest.mark.asyncio
+async def test_box_info_fetched_via_fritzconnection_in_library_mode() -> None:
+    """Library mode reads model/OS via a read-only FritzConnection, cached."""
+    hass = MagicMock()
+    hass.async_add_executor_job = AsyncMock(side_effect=lambda fn, *a: fn(*a))
+    session = FritzConnectionVPNSession(
+        hass, "192.168.20.1", "u", "p", include_ipsec=True
+    )
+    session._fallback_session = MagicMock()
+    session._mode = "fritzboxvpn"
+
+    fake_fc = MagicMock()
+    fake_fc.modelname = "FRITZ!Box 7590"
+    fake_fc.system_version = "8.26"
+    fake_fc_cls = MagicMock(return_value=fake_fc)
+    fc_mod = types.ModuleType("fritzconnection")
+    fc_mod.FritzConnection = fake_fc_cls
+
+    with patch.dict(sys.modules, {"fritzconnection": fc_mod}):
+        info = await session.async_get_box_info()
+        info_again = await session.async_get_box_info()
+
+    assert info == {"model": "FRITZ!Box 7590", "os_version": "8.26"}
+    assert info_again == info
+    fake_fc_cls.assert_called_once()
+    fake_fc.session.close.assert_called_once()
+
+    session.invalidate_session()
+    with patch.dict(sys.modules, {"fritzconnection": fc_mod}):
+        await session.async_get_box_info()
+    assert fake_fc_cls.call_count == 2
+
+
+@pytest.mark.asyncio
 async def test_async_close_does_not_bootstrap_client() -> None:
     """Unload must not create a FritzConnection against an unavailable router."""
     hass = MagicMock()
