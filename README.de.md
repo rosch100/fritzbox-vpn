@@ -58,7 +58,7 @@ Beta-Releases erscheinen als GitHub-Vorabversionen (Tags wie `v0.10.0b1`).
    - Passwort: dein FritzBox Passwort
 4. Klicke auf Absenden
 
-Die Integration erkennt WireGuard VPN-Verbindungen und IPSec-Benutzer-VPN-Verbindungen, die die FRITZ!OS-VPN-REST-API bereitstellt, und erstellt für jede eine Switch Entity. Ist der REST-Endpunkt nicht verfügbar (Firmware älter als 8.40, getestet ab 8.25), fällt das Auflisten der WireGuard-Verbindungen mit einer Warnung im Log auf die Legacy-API zurück; IPSec-Benutzerverbindungen erfordern den REST-Endpunkt, und auch das Schalten nutzt den REST-Endpunkt.
+Die Integration erkennt WireGuard-VPN-Verbindungen und IPSec-Benutzer-VPN-Verbindungen, die die FRITZ!OS-VPN-REST-API bereitstellt (verifiziert auf FRITZ!OS 8.26 und 8.40), und erstellt für jede eine Switch-Entity. Ist der REST-Endpunkt nicht verfügbar, fällt das Auflisten der WireGuard-Verbindungen mit einer Warnung im Log auf die Legacy-API zurück; IPSec-Benutzerverbindungen sind dann nicht verfügbar, und auch das Schalten nutzt den REST-Endpunkt.
 
 ### Update-Intervall konfigurieren
 
@@ -235,7 +235,7 @@ Unter **Einstellungen → Geräte & Dienste → Fritz!Box VPN → ⋮ → Diagno
 ## Voraussetzungen
 
 - AVM FritzBox mit WireGuard VPN-Unterstützung
-- FRITZ!OS 8.25 oder neuer (getestet); der volle IPSec-/REST-Support erfordert FRITZ!OS 8.40 oder neuer
+- FRITZ!OS 8.25 oder neuer (getestet); IPSec/REST verifiziert auf FRITZ!OS 8.26 und 8.40
 - FritzBox Firmware mit aktiviertem WireGuard
 - Benutzer mit entsprechenden Berechtigungen auf der FritzBox
 - **TR-064 muss aktiviert sein** in den FritzBox-Einstellungen (erforderlich für API-Zugriff)

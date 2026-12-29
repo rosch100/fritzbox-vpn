@@ -435,10 +435,10 @@ class FritzBoxVPNSession:
                 return result
             self._listing_mode = None
 
-        # IPSec user connections exist only on the FRITZ!OS 8.40+ REST
-        # endpoint, so probe it first in IPSec mode. Older firmware (for
-        # example 8.25) falls back to the legacy WireGuard listing; that
-        # fallback is explicit (warning below), never silent.
+        # IPSec user connections are only exposed via the REST listing
+        # (verified on FRITZ!OS 8.26 and 8.40), so probe it first in IPSec
+        # mode. If the endpoint is unavailable, fall back to the legacy
+        # WireGuard listing; that fallback is explicit (warning below).
         modes = (
             tuple(reversed(LISTING_PROBE_ORDER))
             if self.include_ipsec
@@ -452,8 +452,7 @@ class FritzBoxVPNSession:
                 if self.include_ipsec and mode != LISTING_MODE_REST:
                     _LOGGER.warning(
                         "VPN REST endpoint unavailable; using legacy WireGuard "
-                        "listing without IPSec user connections (full support "
-                        "requires FRITZ!OS 8.40 or newer)"
+                        "listing without IPSec user connections"
                     )
                 self._listing_mode = mode
                 return result

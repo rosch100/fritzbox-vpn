@@ -33,7 +33,7 @@ HEADER_CLIENT_NAME = "Client-Name"
 HEADER_VALUE_CLIENT_NAME = "WebGUI"
 LISTING_MODE_DATA_LUA = "data_lua"
 LISTING_MODE_REST = "rest"
-# WireGuard-only listing: prefer legacy data.lua, then FRITZ!OS 8.40+ REST.
+# WireGuard-only listing: prefer legacy data.lua, then the REST listing.
 # IPSec mode probes REST first and falls back to data.lua with a warning.
 LISTING_PROBE_ORDER = (LISTING_MODE_DATA_LUA, LISTING_MODE_REST)
 

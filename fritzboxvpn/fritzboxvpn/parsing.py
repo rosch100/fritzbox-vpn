@@ -42,7 +42,8 @@ _REST_CONNECTED_BY_STATE = {
     WIREGUARD_STATE_NOT_ACTIVE: False,
 }
 # Endpoint source spellings across APIs: data.lua uses camelCase, the
-# FRITZ!OS 8.40 REST listing may use snake_case (or not send them at all).
+# REST listing (verified on FRITZ!OS 8.26/8.40) may use snake_case (or not
+# send them at all).
 _ENDPOINT_WG_KEYS = (API_KEY_WG_ENDPOINT, API_KEY_WG_ENDPOINT_REST)
 _ENDPOINT_REMOTE_KEYS = (
     API_KEY_REMOTE_IP,
@@ -241,7 +242,7 @@ def extract_box_connections_from_data(data: dict[str, Any], page: str) -> Any:
 
 
 def _connection_connected_from_rest(conn: dict[str, Any]) -> bool:
-    """Connected flag from FRITZ!OS 8.40 REST fields; known state beats connected_since."""
+    """Connected flag from REST fields; known state beats connected_since."""
     state = conn.get(API_KEY_STATE)
     if isinstance(state, str):
         known = _REST_CONNECTED_BY_STATE.get(state.strip())
