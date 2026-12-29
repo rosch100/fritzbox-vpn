@@ -164,9 +164,7 @@ def test_endpoint_sensor_truncates_long_value_with_attribute(
         "remoteIp": "",
     }
     coordinator.data = {"conn-abc": conn}
-    entity = FritzBoxVPNEndpointSensor(
-        coordinator, mock_config_entry, "conn-abc", conn
-    )
+    entity = FritzBoxVPNEndpointSensor(coordinator, mock_config_entry, "conn-abc", conn)
 
     assert entity.native_value == long_endpoint[:255]
     assert entity.native_value is not None
@@ -182,9 +180,7 @@ def test_provider_sensor_truncates_long_value_with_attribute(
     long_provider = "P" * 300
     coordinator.get_vpn_provider = MagicMock(return_value=long_provider)
     conn = MOCK_VPN_CONNECTIONS["conn-abc"]
-    entity = FritzBoxVPNProviderSensor(
-        coordinator, mock_config_entry, "conn-abc", conn
-    )
+    entity = FritzBoxVPNProviderSensor(coordinator, mock_config_entry, "conn-abc", conn)
 
     assert entity.native_value == long_provider[:255]
     assert entity.extra_state_attributes["provider"] == long_provider
