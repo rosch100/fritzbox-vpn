@@ -3,7 +3,7 @@
 # Why: when CodeRabbit hits its rate limit it reports its check as "skipped",
 # and GitHub counts a skipped required check as passed. Enabling auto-merge on
 # PR open therefore could merge PRs without any CodeRabbit review.
-# Required status checks and resolved conversations still gate the merge.
+# Required status checks still gate the merge (see ruleset).
 name: Auto-merge
 
 on:
