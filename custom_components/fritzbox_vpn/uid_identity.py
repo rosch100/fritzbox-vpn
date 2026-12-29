@@ -17,15 +17,16 @@ def entity_unique_id(connection_uid: str, suffix: str) -> str:
 def name_bijection_uid_remap(
     old_uids: set[str],
     new_uids: set[str],
-    old_keys: dict[str, tuple[str, str | None]],
+    old_keys: dict[str, tuple[str, str | None, bool]],
     new_payloads: dict[str, Any],
 ) -> tuple[dict[str, str] | None, str | None]:
     """Map old→new UIDs when names form a 1:1 bijection.
 
-    ``old_keys`` maps UID → (raw name, protocol); the new side takes
-    name and protocol from the poll payload. A pairing whose known
-    protocols differ is refused: same-name WireGuard and IPSec
-    connections are distinct connections and must never merge.
+    ``old_keys`` maps UID → (raw name, protocol, resolved); the new
+    side takes name and protocol from the poll payload. A pairing
+    whose known protocols differ is refused: same-name WireGuard and
+    IPSec connections are distinct connections and must never merge.
+    An unresolved (ambiguous) old identity also refuses the remap.
 
     Returns ``(mapping, None)`` on success, or ``(None, reason)`` when remap
     must be refused (no silent guessing).
@@ -39,6 +40,8 @@ def name_bijection_uid_remap(
         name = key[0] if key is not None else None
         if name is None or not str(name).strip():
             return (None, "missing_old_name")
+        if not key[2]:
+            return (None, "unresolved_old_identity")
         name = str(name).strip()
         if name in old_by_name:
             return (None, "duplicate_old_name")

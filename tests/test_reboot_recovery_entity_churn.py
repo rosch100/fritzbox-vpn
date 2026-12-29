@@ -181,7 +181,7 @@ def test_name_bijection_uid_remap_success_and_refuse() -> None:
     mapping, reason = name_bijection_uid_remap(
         {"old-a", "old-b"},
         {"new-a", "new-b"},
-        {"old-a": ("Office VPN", None), "old-b": ("Guest VPN", None)},
+        {"old-a": ("Office VPN", None, True), "old-b": ("Guest VPN", None, True)},
         {
             "new-a": {"name": "Office VPN"},
             "new-b": {"name": "Guest VPN"},
@@ -193,7 +193,7 @@ def test_name_bijection_uid_remap_success_and_refuse() -> None:
     mapping, reason = name_bijection_uid_remap(
         {"old-a", "old-b"},
         {"new-a", "new-b"},
-        {"old-a": ("Same", None), "old-b": ("Same", None)},
+        {"old-a": ("Same", None, True), "old-b": ("Same", None, True)},
         {
             "new-a": {"name": "Same"},
             "new-b": {"name": "Other"},
@@ -208,7 +208,7 @@ def test_name_bijection_refuses_cross_protocol_pairing() -> None:
     mapping, reason = name_bijection_uid_remap(
         {"old-a"},
         {"new-a"},
-        {"old-a": ("Office", "IPSec")},
+        {"old-a": ("Office", "IPSec", True)},
         {"new-a": {"name": "Office", "access_type": "4"}},
     )
     assert mapping is None
@@ -218,7 +218,7 @@ def test_name_bijection_refuses_cross_protocol_pairing() -> None:
     mapping, reason = name_bijection_uid_remap(
         {"old-a"},
         {"new-a"},
-        {"old-a": ("Office", None)},
+        {"old-a": ("Office", None, True)},
         {"new-a": {"name": "Office", "access_type": "2"}},
     )
     assert reason is None
@@ -228,11 +228,21 @@ def test_name_bijection_refuses_cross_protocol_pairing() -> None:
     mapping, reason = name_bijection_uid_remap(
         {"old-a"},
         {"new-a"},
-        {"old-a": ("Office", "WireGuard")},
+        {"old-a": ("Office", "WireGuard", True)},
         {"new-a": {"name": "Office", "access_type": "4"}},
     )
     assert reason is None
     assert mapping == {"old-a": "new-a"}
+
+    # An unresolved (ambiguous) old identity refuses the remap.
+    mapping, reason = name_bijection_uid_remap(
+        {"old-a"},
+        {"new-a"},
+        {"old-a": ("Office (WireGuard)", "WireGuard", False)},
+        {"new-a": {"name": "Office", "access_type": "4"}},
+    )
+    assert mapping is None
+    assert reason == "unresolved_old_identity"
 
 
 @pytest.mark.asyncio
