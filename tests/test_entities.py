@@ -9,6 +9,8 @@ from custom_components.fritzbox_vpn.binary_sensor import (
 from custom_components.fritzbox_vpn.const import STATUS_ENABLED
 from custom_components.fritzbox_vpn.models import FritzboxVpnRuntimeData
 from custom_components.fritzbox_vpn.sensor import (
+    FritzBoxVPNEndpointSensor,
+    FritzBoxVPNProviderSensor,
     FritzBoxVPNStatusSensor,
     FritzBoxVPNUIDSensor,
     FritzBoxVPNVPNUIDSensor,
@@ -94,6 +96,94 @@ def test_status_sensor_enum(mock_config_entry: MockConfigEntry) -> None:
     assert entity.native_value == STATUS_ENABLED
     assert entity.options is not None
     assert entity.translation_key == "status"
+
+
+def test_endpoint_sensor_value_priority(
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Endpoint sensor: wgEndpoint beats remoteIp; fresh coordinator data wins."""
+    coordinator = _mock_coordinator(mock_config_entry)
+    stale_conn = {
+        "uid": "wg-1",
+        "name": "Office VPN",
+        "active": True,
+        "connected": False,
+        "wgEndpoint": "stale.example.com",
+    }
+    entity = FritzBoxVPNEndpointSensor(
+        coordinator, mock_config_entry, "conn-abc", stale_conn
+    )
+    assert entity.translation_key == "endpoint"
+    assert entity.unique_id is not None
+    assert entity.unique_id.endswith("_endpoint")
+    assert getattr(entity, "_attr_entity_registry_enabled_default", True) is True
+
+    coordinator.data = {
+        "conn-abc": {
+            **stale_conn,
+            "wgEndpoint": "vpn.example.com:51820",
+            "remoteIp": "1.2.3.4",
+        }
+    }
+    assert entity.native_value == "vpn.example.com:51820"
+
+    coordinator.data = {
+        "conn-abc": {**stale_conn, "wgEndpoint": "", "remoteIp": "1.2.3.4"}
+    }
+    assert entity.native_value == "1.2.3.4"
+
+    coordinator.data = {"conn-abc": {**stale_conn, "wgEndpoint": "  "}}
+    assert entity.native_value is None
+
+
+def test_provider_sensor_value(mock_config_entry: MockConfigEntry) -> None:
+    """Provider sensor shows the coordinator's looked-up provider name."""
+    coordinator = _mock_coordinator(mock_config_entry)
+    coordinator.get_vpn_provider = MagicMock(return_value="Mullvad VPN AB")
+    conn = MOCK_VPN_CONNECTIONS["conn-abc"]
+    entity = FritzBoxVPNProviderSensor(coordinator, mock_config_entry, "conn-abc", conn)
+    assert entity.translation_key == "provider"
+    assert entity.unique_id is not None
+    assert entity.unique_id.endswith("_provider")
+    assert entity.native_value == "Mullvad VPN AB"
+    coordinator.get_vpn_provider.assert_called_once_with("conn-abc")
+
+    coordinator.get_vpn_provider = MagicMock(return_value=None)
+    assert entity.native_value is None
+
+
+def test_endpoint_sensor_truncates_long_value_with_attribute(
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Overlong endpoints truncate to the HA limit; full value stays in attrs."""
+    coordinator = _mock_coordinator(mock_config_entry)
+    long_endpoint = "a" * 253 + ":51820"  # 259 chars > HA state limit 255
+    conn = {
+        **MOCK_VPN_CONNECTIONS["conn-abc"],
+        "wgEndpoint": long_endpoint,
+        "remoteIp": "",
+    }
+    coordinator.data = {"conn-abc": conn}
+    entity = FritzBoxVPNEndpointSensor(coordinator, mock_config_entry, "conn-abc", conn)
+
+    assert entity.native_value == long_endpoint[:255]
+    assert entity.native_value is not None
+    assert len(entity.native_value) == 255
+    assert entity.extra_state_attributes["endpoint"] == long_endpoint
+
+
+def test_provider_sensor_truncates_long_value_with_attribute(
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Overlong provider names truncate to the HA limit; full value in attrs."""
+    coordinator = _mock_coordinator(mock_config_entry)
+    long_provider = "P" * 300
+    coordinator.get_vpn_provider = MagicMock(return_value=long_provider)
+    conn = MOCK_VPN_CONNECTIONS["conn-abc"]
+    entity = FritzBoxVPNProviderSensor(coordinator, mock_config_entry, "conn-abc", conn)
+
+    assert entity.native_value == long_provider[:255]
+    assert entity.extra_state_attributes["provider"] == long_provider
 
 
 def test_uid_sensors(mock_config_entry: MockConfigEntry) -> None:

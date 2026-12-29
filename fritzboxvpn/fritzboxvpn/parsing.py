@@ -7,6 +7,7 @@ import xml.etree.ElementTree as ET
 from typing import Any
 
 from .const import (
+    ACCESS_TYPE_IPSEC_USER,
     ACCESS_TYPE_WIREGUARD,
     ACTIVE_STATE_STRINGS_TRUE,
     API_KEY_ACCESS_TYPE,
@@ -17,11 +18,17 @@ from .const import (
     API_KEY_CONNECTED_SINCE,
     API_KEY_CONNECTION,
     API_KEY_DATA,
+    API_KEY_ENDPOINT,
     API_KEY_INIT,
     API_KEY_NAME,
+    API_KEY_REMOTE_IP,
+    API_KEY_REMOTE_IP_ALT,
+    API_KEY_REMOTE_IP_REST,
     API_KEY_STATE,
     API_KEY_UID,
     API_KEY_UID_REST,
+    API_KEY_WG_ENDPOINT,
+    API_KEY_WG_ENDPOINT_REST,
     LOGIN_TAG_BLOCKTIME,
     LOGIN_TAG_CHALLENGE,
     LOGIN_TAG_SID,
@@ -34,6 +41,31 @@ _REST_CONNECTED_BY_STATE = {
     WIREGUARD_STATE_READY: True,
     WIREGUARD_STATE_NOT_ACTIVE: False,
 }
+# Endpoint source spellings across APIs: data.lua uses camelCase, the
+# REST listing (verified on FRITZ!OS 8.26/8.40) may use snake_case (or not
+# send them at all).
+_ENDPOINT_WG_KEYS = (API_KEY_WG_ENDPOINT, API_KEY_WG_ENDPOINT_REST)
+_ENDPOINT_REMOTE_KEYS = (
+    API_KEY_REMOTE_IP,
+    API_KEY_REMOTE_IP_REST,
+    API_KEY_REMOTE_IP_ALT,
+)
+
+
+def _first_nonempty_string(source: dict[str, Any], keys: tuple[str, ...]) -> str | None:
+    """First trimmed non-empty string for keys; non-strings are skipped."""
+    for key in keys:
+        value = source.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
+def connection_endpoint(conn: dict[str, Any]) -> str | None:
+    """Resolved endpoint: configured wgEndpoint, else remoteIp, else None."""
+    return _first_nonempty_string(conn, _ENDPOINT_WG_KEYS) or _first_nonempty_string(
+        conn, _ENDPOINT_REMOTE_KEYS
+    )
 
 
 def connection_active_from_api(conn: dict[str, Any]) -> bool:
@@ -85,6 +117,11 @@ def normalize_box_connections(box: Any) -> dict[str, Any]:
         entry = dict(c)
         entry[API_KEY_UID] = uid
         entry[API_KEY_ACTIVE] = connection_active_from_api(c)
+        endpoint = connection_endpoint(entry)
+        if endpoint is not None:
+            entry[API_KEY_ENDPOINT] = endpoint
+        else:
+            entry.pop(API_KEY_ENDPOINT, None)
         if uid in result:
             _LOGGER.warning(
                 "Duplicate VPN uid detected after normalization: %r. Latest payload wins.",
@@ -205,7 +242,7 @@ def extract_box_connections_from_data(data: dict[str, Any], page: str) -> Any:
 
 
 def _connection_connected_from_rest(conn: dict[str, Any]) -> bool:
-    """Connected flag from FRITZ!OS 8.40 REST fields; known state beats connected_since."""
+    """Connected flag from REST fields; known state beats connected_since."""
     state = conn.get(API_KEY_STATE)
     if isinstance(state, str):
         known = _REST_CONNECTED_BY_STATE.get(state.strip())
@@ -220,31 +257,49 @@ def _connection_connected_from_rest(conn: dict[str, Any]) -> bool:
         return False
 
 
-def _rest_wireguard_entry(conn: dict[str, Any]) -> dict[str, Any] | None:
+def _rest_connection_entry(
+    conn: dict[str, Any], *, include_ipsec: bool = False
+) -> dict[str, Any] | None:
     """Map one REST connection to the shared boxConnections entry shape."""
     access_type = conn.get(API_KEY_ACCESS_TYPE)
-    if str(access_type).strip() != ACCESS_TYPE_WIREGUARD:
+    allowed_types = {ACCESS_TYPE_WIREGUARD}
+    if include_ipsec:
+        allowed_types.add(ACCESS_TYPE_IPSEC_USER)
+    if str(access_type).strip() not in allowed_types:
         return None
     uid = conn.get(API_KEY_UID)
     if uid is None:
         uid = conn.get(API_KEY_UID_REST)
     activated = conn.get(API_KEY_ACTIVATED)
-    return {
+    entry: dict[str, Any] = {
         API_KEY_UID: uid,
         API_KEY_NAME: conn.get(API_KEY_NAME),
+        API_KEY_ACCESS_TYPE: conn.get(API_KEY_ACCESS_TYPE),
         API_KEY_ACTIVATED: activated,
         API_KEY_ACTIVE: conn.get(API_KEY_ACTIVE, activated),
         API_KEY_CONNECTED: _connection_connected_from_rest(conn),
     }
+    wg_endpoint = _first_nonempty_string(conn, _ENDPOINT_WG_KEYS)
+    if wg_endpoint is not None:
+        entry[API_KEY_WG_ENDPOINT] = wg_endpoint
+    remote_ip = _first_nonempty_string(conn, _ENDPOINT_REMOTE_KEYS)
+    if remote_ip is not None:
+        entry[API_KEY_REMOTE_IP] = remote_ip
+    return entry
 
 
 def extract_wireguard_connections_from_rest(
     data: dict[str, Any],
+    *,
+    include_ipsec: bool = False,
 ) -> list[dict[str, Any]] | None:
     """Extract WireGuard connections from GET /api/v0/generic/vpn JSON.
 
+    With ``include_ipsec``, IPSec user connections are included as well; the
+    historical function name is kept for API compatibility.
+
     Returns None when the REST listing contract is absent. An empty list means
-    the endpoint answered with zero WireGuard connections.
+    the endpoint answered with zero matching connections.
     """
     if not isinstance(data, dict):
         return None
@@ -261,11 +316,19 @@ def extract_wireguard_connections_from_rest(
     if not isinstance(raw_connections, list):
         return None
 
+    # Field names only (no values): lets maintainers verify the actual REST
+    # field spellings (e.g. wgEndpoint) on real boxes via the debug log,
+    # since unknown fields are dropped during normalization.
+    _LOGGER.debug(
+        "REST VPN connection field names: %s",
+        [sorted(conn.keys()) for conn in raw_connections if isinstance(conn, dict)],
+    )
+
     result: list[dict[str, Any]] = []
     for conn in raw_connections:
         if not isinstance(conn, dict):
             continue
-        entry = _rest_wireguard_entry(conn)
+        entry = _rest_connection_entry(conn, include_ipsec=include_ipsec)
         if entry is not None:
             result.append(entry)
     return result

@@ -18,6 +18,7 @@ from .const import (
     AVAILABILITY_MODES,
     CONF_AVAILABILITY_MODE,
     CONF_UPDATE_INTERVAL,
+    CONF_WHOIS_LOOKUP,
     DEFAULT_AVAILABILITY_MODE,
     DEFAULT_HOST,
     DEFAULT_UPDATE_INTERVAL,
@@ -34,8 +35,13 @@ from .const import (
 )
 from .coordinator import normalize_update_interval
 from .fritzconnection_session import FritzConnectionVPNSession
+from .whois import resolve_whois_lookup
 
 _LOGGER = logging.getLogger(__name__)
+
+_PASSWORD_SELECTOR = selector.TextSelector(
+    selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+)
 
 
 class CannotConnect(HomeAssistantError):
@@ -115,7 +121,7 @@ def credentials_schema(
         {
             vol.Required(CONF_HOST, default=host_default): str,
             vol.Required(CONF_USERNAME, default=username_default): str,
-            vol.Required(CONF_PASSWORD, default=password_default): str,
+            vol.Required(CONF_PASSWORD, default=password_default): _PASSWORD_SELECTOR,
         }
     )
 
@@ -138,11 +144,12 @@ def configure_schema(
     default_availability_mode = normalize_availability_mode(
         current_options.get(CONF_AVAILABILITY_MODE, DEFAULT_AVAILABILITY_MODE)
     )
+    default_whois_lookup = resolve_whois_lookup(current_data, current_options)
     return vol.Schema(
         {
             vol.Required(CONF_HOST, default=host_default): str,
             vol.Required(CONF_USERNAME, default=username_default): str,
-            vol.Optional(CONF_PASSWORD, default=""): str,
+            vol.Optional(CONF_PASSWORD, default=""): _PASSWORD_SELECTOR,
             vol.Required(
                 CONF_UPDATE_INTERVAL, default=default_update_interval
             ): vol.All(
@@ -158,6 +165,7 @@ def configure_schema(
                     mode=selector.SelectSelectorMode.DROPDOWN,
                 )
             ),
+            vol.Required(CONF_WHOIS_LOOKUP, default=default_whois_lookup): bool,
         }
     )
 
@@ -192,7 +200,7 @@ def reauth_schema(username_default: str) -> vol.Schema:
     return vol.Schema(
         {
             vol.Required(CONF_USERNAME, default=username_default): str,
-            vol.Required(CONF_PASSWORD): str,
+            vol.Required(CONF_PASSWORD): _PASSWORD_SELECTOR,
         }
     )
 
@@ -218,6 +226,7 @@ def config_and_options_from_configure_input(
         CONF_AVAILABILITY_MODE: normalize_availability_mode(
             user_input.get(CONF_AVAILABILITY_MODE, DEFAULT_AVAILABILITY_MODE)
         ),
+        CONF_WHOIS_LOOKUP: user_input.get(CONF_WHOIS_LOOKUP) is True,
     }
     return config_data, options_data
 
@@ -283,6 +292,7 @@ async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> dict[str,
         data[CONF_HOST],
         data[CONF_USERNAME],
         password_from_sources(data),
+        include_ipsec=True,
         use_tls=True,
     )
 

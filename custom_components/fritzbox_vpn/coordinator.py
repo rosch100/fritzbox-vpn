@@ -2,21 +2,28 @@
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import logging
+import re
 import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
 
+from aiohttp import ClientSession
 from fritzboxvpn import (
     API_KEY_ACTIVE,
     API_KEY_CONNECTED,
     API_KEY_NAME,
+    connection_endpoint,
 )
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -49,15 +56,29 @@ from .const import (
     STATUS_UNKNOWN,
     UPDATE_INTERVAL_MAX,
     UPDATE_INTERVAL_MIN,
+    connection_device_model,
+    connection_device_name,
     host_from_config,
+    vpn_protocol_label,
 )
 from .entity_registry import (
-    connection_names_from_devices,
+    connection_keys_from_devices,
+    connection_live_names,
+    get_connection_device,
     remap_connection_uids,
     remove_superseded_connection_generations,
 )
 from .fritzconnection_session import FritzConnectionVPNSession
+from .models import runtime_from_entry
 from .uid_identity import name_bijection_uid_remap
+from .whois import (
+    API_KEY_PROVIDER_NAME,
+    ENRICHMENT_TIMEOUT_SECONDS,
+    async_fetch_provider_name,
+    async_resolve_global_ips,
+    endpoint_host,
+    resolve_whois_lookup,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -129,25 +150,38 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
         options: dict[str, Any] | None = None,
         entry_id: str | None = None,
         on_orphaned_removed: Callable[[str, set[str]], None] | None = None,
+        config_entry: ConfigEntry | None = None,
     ):
         update_interval_seconds = _resolve_update_interval_seconds(config, options)
         self._update_interval_seconds = update_interval_seconds
         self._availability_mode = resolve_availability_mode(config, options)
+        # Opt-in only (default False): no public RDAP traffic unless the
+        # user explicitly enabled whois_lookup in the options.
+        self._whois_lookup_enabled = resolve_whois_lookup(config, options)
+        self._provider_cache: dict[str, str | None] = {}
+        self._box_info: dict[str, str] = {}
         self._consecutive_poll_failures = 0
         self._last_successful_poll: datetime | None = None
         self._availability_stale_logged = False
 
+        super_kwargs: dict[str, Any] = {}
+        if config_entry is not None:
+            # Explicit entry: ConfigEntryAuthFailed handling in the base
+            # class relies on it (instead of the setup context variable).
+            super_kwargs["config_entry"] = config_entry
         super().__init__(
             hass,
             _LOGGER,
             name=DOMAIN,
             update_interval=timedelta(seconds=update_interval_seconds),
+            **super_kwargs,
         )
         self.fritz_session = FritzConnectionVPNSession(
             hass,
             host_from_config(config),
             config[CONF_USERNAME],
             config[CONF_PASSWORD],
+            include_ipsec=True,
             use_tls=True,
         )
         self.config = config
@@ -158,6 +192,7 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
         self._missing_uid_counts: dict[str, int] = {}
         self._confirmed_orphan_uids: set[str] = set()
         self._uid_names: dict[str, str] = {}
+        self._uid_keys: dict[str, tuple[str, str | None]] = {}
         self._uid_remap: dict[str, str] = {}
         self._registry_identity_seeded = False
         self._recovering_until: float | None = None
@@ -168,6 +203,16 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
     def availability_mode(self) -> str:
         """Configured entity availability mode for this entry."""
         return self._availability_mode
+
+    @property
+    def whois_lookup_enabled(self) -> bool:
+        """True only when the user explicitly enabled the RDAP lookup."""
+        return self._whois_lookup_enabled
+
+    @property
+    def box_info(self) -> dict[str, str]:
+        """Fritz!Box model/OS version from the last poll (may be empty)."""
+        return dict(self._box_info)
 
     @property
     def consecutive_poll_failures(self) -> int:
@@ -225,9 +270,200 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
             return STATUS_DISABLED
         return STATUS_CONNECTED if connected else STATUS_ENABLED
 
+    def get_vpn_provider(self, connection_uid: str) -> str | None:
+        """Provider name from the opt-in RDAP lookup, or None if not looked up."""
+        resolved = self.resolve_connection_uid(connection_uid)
+        if not self.data or resolved not in self.data:
+            return None
+        provider = self.data[resolved].get(API_KEY_PROVIDER_NAME)
+        if isinstance(provider, str) and provider:
+            return provider
+        return None
+
+    async def _async_lookup_provider(
+        self, session: ClientSession, host: str
+    ) -> str | None:
+        """First provider name across the host's global IPs (may raise)."""
+        ips = await async_resolve_global_ips(host)
+        if not ips:
+            _LOGGER.debug(
+                "Endpoint provider lookup for host %s: no global IP to query",
+                host,
+            )
+        for ip in ips:
+            name = await async_fetch_provider_name(session, ip)
+            if name:
+                return name
+        return None
+
+    async def _async_enrich_provider_names(self, connections: dict[str, Any]) -> None:
+        """Enrich connections with provider names when whois_lookup is on.
+
+        Isolation contract: a lookup failure (expected or not) must never
+        turn a successful FritzBox poll into UpdateFailed/recovery. Hosts
+        are looked up in parallel (one attempt per host and poll) under a
+        total time budget; hosts finished within the budget keep their
+        result, still-running lookups are cancelled and retried next poll.
+        Only definitive results are cached.
+        """
+        if not self._whois_lookup_enabled:
+            return
+        try:
+            session = async_get_clientsession(self.hass)
+        except Exception as err:  # isolation is the contract here
+            _LOGGER.warning(
+                "Provider lookup unavailable (%s: %s)", type(err).__name__, err
+            )
+            return
+
+        entries: list[tuple[dict[str, Any], str | None]] = []
+        for conn in connections.values():
+            if not isinstance(conn, dict):
+                continue
+            endpoint = connection_endpoint(conn)
+            host = endpoint_host(endpoint) if endpoint is not None else None
+            entries.append((conn, host))
+
+        providers: dict[str, str | None] = {
+            host: self._provider_cache[host]
+            for _, host in entries
+            if host is not None and host in self._provider_cache
+        }
+
+        async def _lookup_host(host: str) -> tuple[str, str | None]:
+            try:
+                provider = await self._async_lookup_provider(session, host)
+            except Exception as err:  # isolation is the contract here
+                _LOGGER.warning(
+                    "Provider lookup failed for host %s (%s: %s)",
+                    host,
+                    type(err).__name__,
+                    err,
+                )
+                return host, None
+            self._provider_cache[host] = provider
+            return host, provider
+
+        hosts_to_fetch = [
+            host
+            for host in dict.fromkeys(host for _, host in entries if host is not None)
+            if host not in providers
+        ]
+        if hosts_to_fetch:
+            tasks = [asyncio.create_task(_lookup_host(host)) for host in hosts_to_fetch]
+            try:
+                done, pending = await asyncio.wait(
+                    tasks, timeout=ENRICHMENT_TIMEOUT_SECONDS
+                )
+            except BaseException:
+                # Outer cancellation (unload/shutdown): cancel the child
+                # lookups too so none of them writes to the cache afterwards.
+                for task in tasks:
+                    task.cancel()
+                raise
+            for task in pending:
+                task.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
+            for task in done:
+                host, provider = task.result()
+                providers[host] = provider
+
+        for conn, host in entries:
+            provider = providers.get(host) if host else None
+            if provider:
+                conn[API_KEY_PROVIDER_NAME] = provider
+            else:
+                conn.pop(API_KEY_PROVIDER_NAME, None)
+
+    async def _async_refresh_box_info(self) -> None:
+        """Refresh cached Fritz!Box model/OS version; never fails the poll.
+
+        Device-info fields are omitted entirely when the box does not
+        report them (no placeholder values). The parent device is updated
+        in the registry whenever the values change after setup.
+        """
+        try:
+            raw = await self.fritz_session.async_get_box_info()
+        except Exception as err:  # isolation is the contract here
+            _LOGGER.debug("Box info unavailable (%s: %s)", type(err).__name__, err)
+            return
+        info: dict[str, str] = {}
+        if isinstance(raw, dict):
+            for key in ("model", "os_version"):
+                value = raw.get(key)
+                if isinstance(value, str) and value.strip():
+                    info[key] = value.strip()
+        if not info or info == self._box_info:
+            return
+        updates: dict[str, str] = {}
+        if "model" in info:
+            updates["model"] = info["model"]
+        if "os_version" in info:
+            updates["sw_version"] = info["os_version"]
+        entry = self.config_entry
+        runtime = runtime_from_entry(entry) if entry is not None else None
+        parent_device_id = runtime.parent_device_id if runtime else None
+        if parent_device_id and updates:
+            try:
+                dr.async_get(self.hass).async_update_device(parent_device_id, **updates)
+            except Exception as err:  # isolation is the contract here
+                _LOGGER.debug(
+                    "Parent device info update failed (%s: %s)",
+                    type(err).__name__,
+                    err,
+                )
+                return  # keep prior cache so the next poll retries
+        self._box_info = info
+
+    def _sync_connection_device_labels(self, connections: dict[str, Any]) -> None:
+        """Keep connection device name/model protocol labels in sync.
+
+        Home Assistant treats DeviceInfo name/model as defaults applied
+        only when a device is first created, so existing devices would
+        never gain the (IPSec)/(WireGuard) label from entity registration
+        alone. Updates are skipped when a user-defined name exists in
+        effect (name_by_user still wins in the UI) or nothing changed.
+        """
+        if not self.entry_id:
+            return
+        device_registry = dr.async_get(self.hass)
+        for uid, conn in connections.items():
+            if not isinstance(conn, dict):
+                continue
+            device = get_connection_device(device_registry, self.entry_id, uid)
+            if device is None:
+                continue
+            updates: dict[str, str] = {}
+            name = connection_device_name(conn)
+            if device.name != name:
+                updates["name"] = name
+            model = connection_device_model(conn)
+            if device.model != model:
+                updates["model"] = model
+            if not updates:
+                continue
+            try:
+                device_registry.async_update_device(device.id, **updates)
+            except Exception as err:  # isolation is the contract here
+                _LOGGER.debug(
+                    "Connection device label update failed for %s (%s: %s)",
+                    uid,
+                    type(err).__name__,
+                    err,
+                )
+
     def _is_auth_error(self, error: Exception) -> bool:
-        """True if error message indicates credential/authentication failure."""
-        return any(ind in str(error).lower() for ind in AUTH_INDICATORS)
+        """True if error message indicates credential/authentication failure.
+
+        Transient HTTP 5xx login failures ("Login failed: 502") are not
+        auth errors: they must stay on the retry path (UpdateFailed)
+        instead of ending automatic polls via reauth.
+        """
+        message = str(error).lower()
+        if re.search(r"(?:login failed|failed to get login page):\s*5\d\d\b", message):
+            return False
+        return any(ind in message for ind in AUTH_INDICATORS)
 
     def _prepare_session_for_retry(self, error: Exception) -> None:
         """Drop cached SID/protocol after transient failures so the next poll recovers."""
@@ -262,6 +498,7 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
             name = payload.get(API_KEY_NAME)
             if name:
                 self._uid_names[uid] = str(name)
+                self._uid_keys[uid] = (str(name), vpn_protocol_label(payload))
 
     def _reset_orphan_miss_streaks(self) -> None:
         """Clear in-progress miss counts so confirmations require consecutive successes."""
@@ -356,15 +593,20 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
         if self._registry_identity_seeded or not self.entry_id:
             return
         self._registry_identity_seeded = True
-        names = connection_names_from_devices(self.hass, self.entry_id)
-        for uid, name in names.items():
-            if not self._registry_uid_counts_as_seen(uid, name, connections):
+        keys = connection_keys_from_devices(
+            self.hass,
+            self.entry_id,
+            live_names=connection_live_names(connections),
+        )
+        for uid, (name, protocol) in keys.items():
+            if not self._registry_uid_counts_as_seen(uid, name, protocol, connections):
                 continue
             self._seen_uids.add(uid)
             self._uid_names.setdefault(uid, name)
+            self._uid_keys.setdefault(uid, (name, protocol))
 
     def _registry_uid_counts_as_seen(
-        self, uid: str, name: str, connections: dict[str, Any]
+        self, uid: str, name: str, protocol: str | None, connections: dict[str, Any]
     ) -> bool:
         """True when this registry UID is stable or an older generation."""
         if uid not in connections:
@@ -375,7 +617,14 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
         payload_name = payload.get(API_KEY_NAME)
         if payload_name is None:
             return False
-        return str(payload_name).strip() == name
+        if str(payload_name).strip() != name:
+            return False
+        payload_protocol = vpn_protocol_label(payload)
+        return not (
+            protocol is not None
+            and payload_protocol is not None
+            and protocol != payload_protocol
+        )
 
     def _drop_superseded_generations(self, connections: dict[str, Any]) -> None:
         """Remove older same-name generations and forget their UIDs."""
@@ -392,6 +641,7 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
         for uid in uids:
             self._seen_uids.discard(uid)
             self._uid_names.pop(uid, None)
+            self._uid_keys.pop(uid, None)
             self._missing_uid_counts.pop(uid, None)
             self._confirmed_orphan_uids.discard(uid)
 
@@ -405,8 +655,12 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
         if not removed or not added:
             return
 
+        old_keys = {
+            uid: self._uid_keys.get(uid, (self._uid_names.get(uid, ""), None))
+            for uid in removed
+        }
         mapping, reason = name_bijection_uid_remap(
-            removed, added, self._uid_names, connections
+            removed, added, old_keys, connections
         )
         host = host_from_config(self.config)
         if mapping is None:
@@ -439,6 +693,13 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
                 payload = connections.get(new_uid)
                 if isinstance(payload, dict) and payload.get(API_KEY_NAME):
                     self._uid_names[new_uid] = str(payload[API_KEY_NAME])
+            self._uid_keys.pop(old_uid, None)
+            payload = connections.get(new_uid)
+            if isinstance(payload, dict):
+                self._uid_keys[new_uid] = (
+                    self._uid_names.get(new_uid, ""),
+                    vpn_protocol_label(payload),
+                )
             self._missing_uid_counts.pop(old_uid, None)
             self._confirmed_orphan_uids.discard(old_uid)
             _LOGGER.warning(
@@ -511,11 +772,15 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
                         retry_after=RETRY_AFTER_SECONDS,
                     )
 
+            await self._async_enrich_provider_names(connections)
+            await self._async_refresh_box_info()
+
             current_uids = set(connections.keys())
             self._seed_registry_identity(connections)
             self._remember_connection_names(connections)
             self._log_uid_delta(current_uids)
             self._apply_uid_remap_if_needed(connections)
+            self._sync_connection_device_labels(connections)
             if not self._in_recovery():
                 self._drop_superseded_generations(connections)
 
@@ -548,8 +813,12 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
         except (ConnectionError, ValueError) as err:
             self._prepare_session_for_retry(err)
             if self._is_auth_error(err):
-                self._schedule_reauth()
-                raise UpdateFailed(f"Error fetching VPN data: {err}") from err
+                # Flag first: entities_trusted() short-circuits to
+                # unavailable immediately while HA drives the reauth flow.
+                self._reauth_scheduled = True
+                raise ConfigEntryAuthFailed(
+                    f"Authentication failed for {NAME_FRITZBOX}: {err}"
+                ) from err
             self._arm_recovery()
             self._note_poll_failure()
             raise UpdateFailed(
@@ -567,9 +836,11 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
         except Exception as err:
             self._prepare_session_for_retry(err)
             if self._is_auth_error(err):
-                self._schedule_reauth()
-                raise UpdateFailed(
-                    f"Unexpected error fetching VPN data: {err}"
+                # Flag first: entities_trusted() short-circuits to
+                # unavailable immediately while HA drives the reauth flow.
+                self._reauth_scheduled = True
+                raise ConfigEntryAuthFailed(
+                    f"Authentication failed for {NAME_FRITZBOX}: {err}"
                 ) from err
             self._arm_recovery()
             _LOGGER.exception("Unexpected error fetching VPN data")

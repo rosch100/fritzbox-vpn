@@ -18,7 +18,9 @@ from aiohttp import (
 )
 
 from .const import (
+    ACCESS_TYPE_IPSEC_USER,
     API_DATA,
+    API_KEY_ACCESS_TYPE,
     API_KEY_ACTIVATED,
     API_KEY_ACTIVE,
     API_KEY_NAME,
@@ -70,6 +72,10 @@ from .parsing import (
 _LOGGER = logging.getLogger(__name__)
 
 
+class _RestListingStatusError(ConnectionError):
+    """REST listing answered with an HTTP error status (legacy fallback allowed)."""
+
+
 class FritzBoxVPNSession:
     """Session manager for Fritz!Box Web-UI API."""
 
@@ -80,11 +86,14 @@ class FritzBoxVPNSession:
         username: str,
         password: str,
         protocol: str = DEFAULT_PROTOCOL,
+        *,
+        include_ipsec: bool = False,
     ) -> None:
         self.session = session
         self.host = host
         self.username = username
         self.password = password
+        self.include_ipsec = include_ipsec
         self.protocol = protocol if protocol in PROTOCOLS_ALLOWED else DEFAULT_PROTOCOL
         self.sid: str | None = None
         self._listing_mode: str | None = None
@@ -146,7 +155,10 @@ class FritzBoxVPNSession:
             raise ValueError(ERROR_MSG_INVALID_SID_403)
         if response.status != HTTP_STATUS_OK:
             self.invalidate_session()
-            raise ConnectionError(
+            error_type = (
+                _RestListingStatusError if source == " via REST" else ConnectionError
+            )
+            raise error_type(
                 f"Failed to get VPN connections{source}: HTTP {response.status}"
             )
 
@@ -379,10 +391,14 @@ class FritzBoxVPNSession:
                 data = await self._response_json_dict(response)
                 if data is None:
                     return None
-                box = extract_wireguard_connections_from_rest(data)
+                box = extract_wireguard_connections_from_rest(
+                    data, include_ipsec=self.include_ipsec
+                )
                 if box is None:
                     return None
                 return normalize_box_connections(box)
+        except _RestListingStatusError:
+            raise
         except (ClientConnectorError, OSError) as err:
             self._raise_transport_error(err)
 
@@ -422,18 +438,59 @@ class FritzBoxVPNSession:
         session, sid = await self.async_get_session()
         preferred = self._listing_mode
 
+        failed_mode: str | None = None
         if preferred is not None:
-            result = await self._fetch_listing_by_mode(preferred, session, sid)
-            if result is not None:
-                return result
-            self._listing_mode = None
+            try:
+                result = await self._fetch_listing_by_mode(preferred, session, sid)
+            except _RestListingStatusError as err:
+                _LOGGER.warning(
+                    "VPN REST listing failed (%s); probing legacy listing", err
+                )
+                failed_mode = preferred
+                self._listing_mode = None
+                # Status validation invalidated the session (protocol
+                # reset); rebuild SID/protocol before the legacy attempt
+                # so HTTP-only boxes stay reachable.
+                session, sid = await self.async_get_session()
+            else:
+                if result is not None:
+                    return result
+                self._listing_mode = None
 
-        for mode in LISTING_PROBE_ORDER:
-            if mode == preferred:
+        # IPSec user connections are only exposed via the REST listing
+        # (verified on FRITZ!OS 8.26 and 8.40), so probe it first in IPSec
+        # mode. If the endpoint is unavailable, fall back to the legacy
+        # WireGuard listing; that fallback is explicit (warning below).
+        modes = (
+            tuple(reversed(LISTING_PROBE_ORDER))
+            if self.include_ipsec
+            else LISTING_PROBE_ORDER
+        )
+        for mode in modes:
+            if mode in (preferred, failed_mode):
                 continue
-            result = await self._fetch_listing_by_mode(mode, session, sid)
+            try:
+                result = await self._fetch_listing_by_mode(mode, session, sid)
+            except _RestListingStatusError as err:
+                if mode != LISTING_MODE_REST:
+                    raise
+                _LOGGER.warning(
+                    "VPN REST listing failed (%s); trying legacy listing", err
+                )
+                # Rebuild the invalidated session (see preferred branch).
+                session, sid = await self.async_get_session()
+                continue
             if result is not None:
-                self._listing_mode = mode
+                if self.include_ipsec and mode != LISTING_MODE_REST:
+                    _LOGGER.warning(
+                        "VPN REST endpoint unavailable; using legacy WireGuard "
+                        "listing without IPSec user connections"
+                    )
+                # In IPSec mode only cache REST: a legacy fallback after
+                # a transient REST error must not stick, or IPSec would
+                # never be probed again.
+                if mode == LISTING_MODE_REST or not self.include_ipsec:
+                    self._listing_mode = mode
                 return result
 
         # Missing payloads are typical while the box is rebooting or the
@@ -442,7 +499,7 @@ class FritzBoxVPNSession:
         raise ConnectionError(ERROR_MSG_VPN_PAYLOAD_MISSING)
 
     async def async_get_vpn_connections(self) -> dict[str, Any]:
-        """WireGuard VPN connections; cached session, retry once on SID expiry."""
+        """VPN connections (IPSec user included when requested); SID-expiry retry."""
         try:
             return await self._fetch_vpn_connections_once()
         except ValueError as err:
@@ -485,7 +542,17 @@ class FritzBoxVPNSession:
         session, sid = await self.async_get_session()
         api_url = f"{self._base_url()}{API_VPN_CONNECTION.format(uid=vpn_uid)}"
         headers = self._rest_headers(sid, mutation=True)
-        request_body = {API_KEY_ACTIVATED: 1 if enable else 0}
+        # IPSec user connections expect the REST string form; WireGuard keeps
+        # the proven integer form. Entries from the legacy listing carry no
+        # access_type and therefore use the integer form as before.
+        is_ipsec_user = (
+            str(conn.get(API_KEY_ACCESS_TYPE, "")).strip() == ACCESS_TYPE_IPSEC_USER
+        )
+        request_body = {
+            API_KEY_ACTIVATED: ("1" if enable else "0")
+            if is_ipsec_user
+            else (1 if enable else 0)
+        }
 
         timeout = ClientTimeout(total=DEFAULT_TIMEOUT)
         try:

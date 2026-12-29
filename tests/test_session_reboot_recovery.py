@@ -9,6 +9,7 @@ from aiohttp import ClientConnectorError
 from custom_components.fritzbox_vpn.const import RETRY_AFTER_SECONDS
 from custom_components.fritzbox_vpn.coordinator import FritzBoxVPNCoordinator
 from fritzboxvpn import FritzBoxVPNSession
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from tests.aiohttp_mock import MockAiohttpResponse, QueuedAiohttpSession, json_response
@@ -112,8 +113,8 @@ async def test_coordinator_sid_expiry_does_not_schedule_reauth(
 
 
 @pytest.mark.asyncio
-async def test_coordinator_login_failed_still_schedules_reauth(hass) -> None:
-    """Real credential failures still start reauth."""
+async def test_coordinator_login_failed_raises_config_entry_auth_failed(hass) -> None:
+    """Real credential failures raise ConfigEntryAuthFailed (canonical reauth)."""
     coordinator = FritzBoxVPNCoordinator(
         hass,
         {"host": MOCK_HOST, "username": "u", "password": "p"},
@@ -123,18 +124,53 @@ async def test_coordinator_login_failed_still_schedules_reauth(hass) -> None:
     coordinator.fritz_session.async_get_vpn_connections = AsyncMock(
         side_effect=ValueError("Login failed: Invalid SID")
     )
-    mock_entry = MagicMock()
-    mock_entry.async_start_reauth = AsyncMock()
-    from homeassistant.config_entries import ConfigEntryState
-
-    mock_entry.state = ConfigEntryState.LOADED
     hass.async_create_task = MagicMock()
-    with (
-        patch.object(hass.config_entries, "async_get_entry", return_value=mock_entry),
-        pytest.raises(UpdateFailed),
-    ):
+    with pytest.raises(ConfigEntryAuthFailed):
         await coordinator._async_update_data()
-    hass.async_create_task.assert_called_once()
+    # The coordinator must not start reauth itself; HA handles that when
+    # ConfigEntryAuthFailed propagates from the update.
+    hass.async_create_task.assert_not_called()
+    # Entities must read as unavailable immediately (reauth flag), not stay
+    # trusted with stale data while HA drives the reauth flow.
+    assert not coordinator.entities_trusted()
+
+
+@pytest.mark.asyncio
+async def test_coordinator_login_http_5xx_is_transient(hass) -> None:
+    """HTTP 5xx login failures retry via UpdateFailed instead of reauth."""
+    for status in (500, 502, 503):
+        coordinator = FritzBoxVPNCoordinator(
+            hass,
+            {"host": MOCK_HOST, "username": "u", "password": "p"},
+            None,
+            "entry-1",
+        )
+        coordinator.fritz_session.async_get_vpn_connections = AsyncMock(
+            side_effect=ConnectionError(f"Login failed: {status}")
+        )
+        with (
+            patch.object(coordinator, "_schedule_reauth") as schedule_reauth,
+            pytest.raises(UpdateFailed),
+        ):
+            await coordinator._async_update_data()
+        schedule_reauth.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_coordinator_unexpected_auth_error_raises_auth_failed(hass) -> None:
+    """Credential errors via the generic except branch also raise auth-failed."""
+    coordinator = FritzBoxVPNCoordinator(
+        hass,
+        {"host": MOCK_HOST, "username": "u", "password": "p"},
+        None,
+        "entry-1",
+    )
+    coordinator.fritz_session.async_get_vpn_connections = AsyncMock(
+        side_effect=RuntimeError("Login failed: Invalid SID")
+    )
+    with pytest.raises(ConfigEntryAuthFailed):
+        await coordinator._async_update_data()
+    assert not coordinator.entities_trusted()
 
 
 @pytest.mark.asyncio

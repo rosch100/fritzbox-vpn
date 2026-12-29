@@ -6,6 +6,7 @@ import logging
 import re
 from typing import Any
 
+from fritzboxvpn import API_KEY_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -17,6 +18,8 @@ from .const import (
     UNIQUE_ID_PREFIX,
     UNIQUE_ID_SUFFIX_SWITCH,
     UNIQUE_ID_SUFFIXES,
+    protocol_for_device_model,
+    undecorated_device_name,
 )
 from .models import runtime_from_hass
 from .uid_identity import entity_unique_id
@@ -106,63 +109,133 @@ def get_orphaned_entity_entries(
     return (to_remove, None)
 
 
+def connection_device_identifiers(entry_id: str, uid: str) -> set[tuple[str, ...]]:
+    """Identifiers for a connection device: canonical + legacy shape.
+
+    Home Assistant scoped device identifiers to (domain, key) per config
+    entry; devices registered by older releases carry the legacy
+    (domain, entry_id, uid) tuple. Issuing both lets the registry merge
+    into the existing device instead of creating a duplicate.
+    """
+    return {(DOMAIN, uid), (DOMAIN, entry_id, uid)}
+
+
+def get_connection_device(
+    device_registry: dr.DeviceRegistry, entry_id: str, uid: str
+) -> dr.DeviceEntry | None:
+    """Device for a connection UID via the scoped lookup.
+
+    Both scoped APIs exist since HA 2026.8, the configured minimum in
+    hacs.json, so they are called directly without availability probes.
+    Devices registered by older releases carry the legacy
+    (domain, entry_id, uid) identifier shape; the second lookup finds
+    those pre-migration devices by their exact tuple values.
+    """
+    device = device_registry.async_get_device_by_identifier((DOMAIN, uid), entry_id)
+    if device is not None:
+        return device
+    legacy = device_registry.async_get_devices(
+        identifiers={(DOMAIN, entry_id, uid)}, config_entry_id=entry_id
+    )
+    return legacy[0] if legacy else None
+
+
 def _connection_uid_on_device(device: dr.DeviceEntry, entry_id: str) -> str | None:
     """VPN connection UID stored on a device identifier, if any."""
     for identifier in device.identifiers:
-        if len(identifier) != 3:
+        if not identifier or identifier[0] != DOMAIN:
             continue
-        if identifier[0] != DOMAIN or identifier[1] != entry_id:
-            continue
-        return identifier[2]
+        # Canonical (DOMAIN, uid); the parent device carries entry_id here.
+        if len(identifier) == 2 and identifier[1] != entry_id:
+            return identifier[1]
+        # Legacy (DOMAIN, entry_id, uid) from older releases.
+        if len(identifier) == 3 and identifier[1] == entry_id:
+            return identifier[2]
     return None
 
 
-def connection_names_from_devices(hass: HomeAssistant, entry_id: str) -> dict[str, str]:
-    """Connection UID → device name for this config entry."""
-    device_registry = dr.async_get(hass)
-    names: dict[str, str] = {}
-    for device in dr.async_entries_for_config_entry(device_registry, entry_id):
-        device_name = (device.name or "").strip()
-        uid = _connection_uid_on_device(device, entry_id)
-        if not device_name or uid is None:
-            continue
-        names[uid] = device_name
+def is_connection_device(device: dr.DeviceEntry, entry_id: str) -> bool:
+    """True when the device represents one VPN connection of this entry."""
+    return _connection_uid_on_device(device, entry_id) is not None
+
+
+def connection_live_names(connections: dict[str, Any]) -> set[str]:
+    """Raw connection names present in the current poll payloads."""
+    names: set[str] = set()
+    for payload in connections.values():
+        if isinstance(payload, dict):
+            name = payload.get(API_KEY_NAME)
+            if name:
+                names.add(str(name).strip())
     return names
 
 
-def _uids_by_device_name(names: dict[str, str]) -> dict[str, list[str]]:
-    """Group connection UIDs by device name."""
+def connection_keys_from_devices(
+    hass: HomeAssistant, entry_id: str, live_names: set[str] | None = None
+) -> dict[str, tuple[str, str | None]]:
+    """Connection UID → (raw name, protocol) identity for this entry.
+
+    The protocol (from our device model, else None) keeps same-name
+    WireGuard/IPSec devices distinct for generation cleanup.
+    ``live_names`` (current poll names) disambiguates genuine names
+    ending in a protocol suffix from our own decoration; see
+    ``undecorated_device_name``.
+    """
+    device_registry = dr.async_get(hass)
+    keys: dict[str, tuple[str, str | None]] = {}
+    for device in dr.async_entries_for_config_entry(device_registry, entry_id):
+        device_name = undecorated_device_name(
+            (device.name or "").strip(), device.model, live_names
+        )
+        uid = _connection_uid_on_device(device, entry_id)
+        if not device_name or uid is None:
+            continue
+        keys[uid] = (device_name, protocol_for_device_model(device.model))
+    return keys
+
+
+def _uids_by_name(
+    keys: dict[str, tuple[str, str | None]],
+) -> dict[str, list[str]]:
+    """Group connection UIDs by raw (undecorated) device name."""
     by_name: dict[str, list[str]] = {}
-    for uid, name in names.items():
+    for uid, (name, _protocol) in keys.items():
         by_name.setdefault(name, []).append(uid)
     return by_name
 
 
-def _single_live_uid(uids: list[str], connections: dict[str, Any]) -> str | None:
-    """The one UID of this name that is on the poll, if the group is larger."""
-    if len(uids) < 2:
-        return None
-    live = [uid for uid in uids if uid in connections]
-    if len(live) != 1:
-        return None
-    return live[0]
-
-
-def _extra_generation_uids(uids: list[str], connections: dict[str, Any]) -> set[str]:
-    """UIDs to drop when several devices share a name and one is on the poll."""
-    live_uid = _single_live_uid(uids, connections)
-    if live_uid is None:
-        return set()
-    return {uid for uid in uids if uid != live_uid}
-
-
 def superseded_connection_uids(
-    names: dict[str, str], connections: dict[str, Any]
+    keys: dict[str, tuple[str, str | None]], connections: dict[str, Any]
 ) -> set[str]:
-    """Older UIDs whose device name is already represented by the live UID."""
+    """Older UIDs superseded by exactly one compatible live UID.
+
+    A UID is superseded when exactly one live UID shares its raw name
+    with a compatible protocol (equal, or either unknown): that live
+    UID is then unambiguously its successor generation. With two or
+    more compatible live candidates the match is ambiguous (e.g. a
+    partial poll) and nothing is retired. A known protocol that
+    differs from every live UID's known protocol marks a distinct
+    connection (e.g. IPSec vs WireGuard) and is never retired by a
+    poll that only lists the other protocol. Unknown protocol
+    (pre-labelling devices) counts as compatible, matching the
+    historical generation-collapse behaviour.
+    """
     superseded: set[str] = set()
-    for uids in _uids_by_device_name(names).values():
-        superseded.update(_extra_generation_uids(uids, connections))
+    for uids in _uids_by_name(keys).values():
+        live_uids = [uid for uid in uids if uid in connections]
+        for uid in uids:
+            if uid in connections:
+                continue
+            protocol = keys[uid][1]
+            compatible = [
+                live_uid
+                for live_uid in live_uids
+                if protocol is None
+                or keys[live_uid][1] is None
+                or protocol == keys[live_uid][1]
+            ]
+            if len(compatible) == 1:
+                superseded.add(uid)
     return superseded
 
 
@@ -177,7 +250,10 @@ def remove_superseded_connection_generations(
     from the current poll stay for the debounced orphan path.
     """
     superseded = superseded_connection_uids(
-        connection_names_from_devices(hass, entry_id), connections
+        connection_keys_from_devices(
+            hass, entry_id, live_names=connection_live_names(connections)
+        ),
+        connections,
     )
     if not superseded:
         return set()
@@ -443,14 +519,10 @@ def remap_connection_uids(
         planned_entities.setdefault(old_uid, []).append((entry, new_unique_id))
 
     for old_uid, new_uid in old_to_new.items():
-        device = device_registry.async_get_device(
-            identifiers={(DOMAIN, entry_id, old_uid)}
-        )
+        device = get_connection_device(device_registry, entry_id, old_uid)
         if device is None:
             continue
-        existing_new = device_registry.async_get_device(
-            identifiers={(DOMAIN, entry_id, new_uid)}
-        )
+        existing_new = get_connection_device(device_registry, entry_id, new_uid)
         if existing_new is not None and existing_new.id != device.id:
             _LOGGER.error(
                 "Cannot remap device UID %s → %s; target device already exists",
@@ -475,8 +547,10 @@ def remap_connection_uids(
             )
         if device is not None:
             new_identifiers = set(device.identifiers)
-            new_identifiers.discard((DOMAIN, entry_id, old_uid))
-            new_identifiers.add((DOMAIN, entry_id, new_uid))
+            new_identifiers.difference_update(
+                connection_device_identifiers(entry_id, old_uid)
+            )
+            new_identifiers.update(connection_device_identifiers(entry_id, new_uid))
             device_registry.async_update_device(
                 device.id, new_identifiers=new_identifiers
             )
@@ -583,7 +657,7 @@ def repair_orphan_base_suffix_merges(
             )
 
     for uid in orphan_uids:
-        device = device_registry.async_get_device(identifiers={(DOMAIN, entry_id, uid)})
+        device = get_connection_device(device_registry, entry_id, uid)
         if device is None:
             continue
         if er.async_entries_for_device(registry, device.id):
@@ -635,7 +709,7 @@ def remove_orphaned_entities(
 
     device_registry = dr.async_get(hass)
     for uid in uids_removed:
-        device = device_registry.async_get_device(identifiers={(DOMAIN, entry_id, uid)})
+        device = get_connection_device(device_registry, entry_id, uid)
         if device:
             device_registry.async_remove_device(device.id)
             _LOGGER.info(

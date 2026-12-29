@@ -8,10 +8,16 @@ from homeassistant.const import CONF_HOST, CONF_PASSWORD
 
 DEFAULT_NAME_UNKNOWN = fritzboxvpn_const.DEFAULT_NAME_UNKNOWN
 NAME_FRITZBOX = fritzboxvpn_const.NAME_FRITZBOX
+API_KEY_NAME = fritzboxvpn_const.API_KEY_NAME
+API_KEY_ACCESS_TYPE = fritzboxvpn_const.API_KEY_ACCESS_TYPE
+ACCESS_TYPE_WIREGUARD = fritzboxvpn_const.ACCESS_TYPE_WIREGUARD
+ACCESS_TYPE_IPSEC_USER = fritzboxvpn_const.ACCESS_TYPE_IPSEC_USER
 
 DOMAIN = "fritzbox_vpn"
 CONF_UPDATE_INTERVAL = "update_interval"
 CONF_AVAILABILITY_MODE = "availability_mode"
+CONF_WHOIS_LOOKUP = "whois_lookup"
+DEFAULT_WHOIS_LOOKUP = False
 
 AVAILABILITY_MODE_STRICT = "strict"
 AVAILABILITY_MODE_GRACEFUL = "graceful"
@@ -48,17 +54,24 @@ RECOVERY_MAX_WINDOW_FACTOR = 2
 ATTR_UID = "uid"
 ATTR_VPN_UID = "vpn_uid"
 ATTR_STATUS = "status"
+ATTR_VPN_PROTOCOL = "vpn_protocol"
+ATTR_ENDPOINT = "endpoint"
+ATTR_PROVIDER = "provider"
 UNIQUE_ID_PREFIX = f"{DOMAIN}_"
 UNIQUE_ID_SUFFIX_SWITCH = "switch"
 UNIQUE_ID_SUFFIX_STATUS = "status"
 UNIQUE_ID_SUFFIX_UID = "uid"
 UNIQUE_ID_SUFFIX_VPN_UID = "vpn_uid"
 UNIQUE_ID_SUFFIX_CONNECTED = "connected"
+UNIQUE_ID_SUFFIX_ENDPOINT = "endpoint"
+UNIQUE_ID_SUFFIX_PROVIDER = "provider"
 UNIQUE_ID_SUFFIXES = (
     UNIQUE_ID_SUFFIX_VPN_UID,
     UNIQUE_ID_SUFFIX_CONNECTED,
     UNIQUE_ID_SUFFIX_STATUS,
     UNIQUE_ID_SUFFIX_SWITCH,
+    UNIQUE_ID_SUFFIX_ENDPOINT,
+    UNIQUE_ID_SUFFIX_PROVIDER,
     UNIQUE_ID_SUFFIX_UID,
 )
 
@@ -114,6 +127,88 @@ LOG_MSG_ORPHAN_BASE_MERGE = (
 MANUFACTURER_AVM = "AVM"
 MODEL_FRITZBOX = "Fritz!Box"
 MODEL_WIREGUARD_VPN = "WireGuard VPN"
+MODEL_IPSEC_VPN = "IPSec VPN"
+VPN_PROTOCOL_WIREGUARD = "WireGuard"
+VPN_PROTOCOL_IPSEC = "IPSec"
+
+
+def vpn_protocol_label(
+    connection_payload: Mapping[str, Any] | None,
+) -> str | None:
+    """Display label for the connection protocol, from the payload access_type.
+
+    Legacy listings carry no access_type; they only ever contained
+    WireGuard connections, so a missing value maps to WireGuard.
+    Unknown future access types yield None (no protocol indication).
+    """
+    if connection_payload is None:
+        return None
+    access_type = connection_payload.get(API_KEY_ACCESS_TYPE)
+    if access_type is None:
+        return VPN_PROTOCOL_WIREGUARD
+    normalized = str(access_type).strip()
+    if normalized == ACCESS_TYPE_IPSEC_USER:
+        return VPN_PROTOCOL_IPSEC
+    if normalized == ACCESS_TYPE_WIREGUARD:
+        return VPN_PROTOCOL_WIREGUARD
+    return None
+
+
+def connection_device_name(connection_payload: Mapping[str, Any] | None) -> str:
+    """Device display name with protocol suffix, e.g. ``Office (IPSec)``."""
+    name = DEFAULT_NAME_UNKNOWN
+    if connection_payload is not None:
+        name = connection_payload.get(API_KEY_NAME) or DEFAULT_NAME_UNKNOWN
+    protocol = vpn_protocol_label(connection_payload)
+    if protocol is not None:
+        return f"{name} ({protocol})"
+    return str(name)
+
+
+def connection_device_model(connection_payload: Mapping[str, Any] | None) -> str:
+    """Device registry model matching the connection protocol."""
+    if vpn_protocol_label(connection_payload) == VPN_PROTOCOL_IPSEC:
+        return MODEL_IPSEC_VPN
+    return MODEL_WIREGUARD_VPN
+
+
+def protocol_for_device_model(model: str | None) -> str | None:
+    """Protocol encoded in our device model; None for any other model."""
+    if model == MODEL_IPSEC_VPN:
+        return VPN_PROTOCOL_IPSEC
+    if model == MODEL_WIREGUARD_VPN:
+        return VPN_PROTOCOL_WIREGUARD
+    return None
+
+
+def undecorated_device_name(
+    device_name: str, model: str | None, live_names: set[str] | None = None
+) -> str:
+    """Raw connection name with our decoration removed, if provably ours.
+
+    The device model must be one of ours (``IPSec VPN``/``WireGuard
+    VPN``). When ``live_names`` (the current poll's raw names) is
+    given, the suffix is stripped only if the stripped name is live
+    and the full name is not: a genuine connection named e.g.
+    ``Office (WireGuard)`` keeps its full name, because historical
+    devices already carry our WireGuard model with the raw name. The
+    model alone cannot prove we added the suffix. Without live
+    context the model alone decides (context-free callers).
+    """
+    protocol = protocol_for_device_model(model)
+    if protocol is None:
+        return device_name
+    suffix = f" ({protocol})"
+    if not device_name.endswith(suffix):
+        return device_name
+    stripped = device_name[: -len(suffix)]
+    if live_names is not None and (
+        device_name in live_names or stripped not in live_names
+    ):
+        return device_name
+    return stripped
+
+
 INTEGRATION_TITLE = "Fritz!Box VPN"
 NOTIFICATION_TITLE_AUTH_ERROR = "Fritz!Box VPN: Authentifizierungsfehler"
 

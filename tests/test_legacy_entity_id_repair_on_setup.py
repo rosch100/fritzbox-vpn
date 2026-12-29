@@ -14,6 +14,7 @@ from custom_components.fritzbox_vpn.const import (
     UNIQUE_ID_SUFFIX_VPN_UID,
 )
 from custom_components.fritzbox_vpn.entity import vpn_unique_id
+from custom_components.fritzbox_vpn.entity_registry import get_connection_device
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
@@ -166,8 +167,8 @@ async def test_setup_does_not_rename_entities_after_device_rename(
     ]
 
     device_registry = dr.async_get(hass)
-    device = device_registry.async_get_device(
-        identifiers={(DOMAIN, mock_config_entry.entry_id, connection_uid)}
+    device = get_connection_device(
+        device_registry, mock_config_entry.entry_id, connection_uid
     )
     assert device is not None
     device_registry.async_update_device(device.id, name_by_user="Renamed VPN")

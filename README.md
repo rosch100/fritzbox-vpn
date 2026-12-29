@@ -2,11 +2,11 @@
 
 [🇩🇪 Deutsch](README.de.md) | [🇬🇧 English](README.md)
 
-This integration allows you to control WireGuard VPN connections on an AVM Fritz!Box directly through Home Assistant.
+This integration allows you to control WireGuard VPN connections and supported IPSec user VPN connections on an AVM Fritz!Box directly through Home Assistant.
 
 ## Features
 
-- Automatic detection of all WireGuard VPN connections
+- Automatic detection of WireGuard and supported IPSec user VPN connections
 - Turn VPN connections on/off via Switch entities
 - Easy configuration through the Home Assistant UI
 - Support for multiple VPN connections
@@ -17,9 +17,9 @@ This integration allows you to control WireGuard VPN connections on an AVM Fritz
 
 ## Installation
 
-Requires **Home Assistant 2026.1.0** or newer.
+Requires **Home Assistant 2026.8.2** or newer.
 
-1. Open HACS in Home Assistant
+1. Open the Marketplace (HACS) in Home Assistant
 2. Go to Integrations
 3. Search for "Fritz!Box VPN" and install it
 4. Restart Home Assistant
@@ -58,7 +58,7 @@ Beta releases are published as GitHub Pre-releases (tags like `v0.10.0b1`).
    - Password: Your FritzBox password
 4. Click Submit
 
-The integration automatically detects all WireGuard VPN connections on your FritzBox and creates a Switch entity for each one.
+The integration detects WireGuard VPN connections and IPSec user VPN connections exposed by the FRITZ!OS VPN REST API (verified on FRITZ!OS 8.26 and 8.40), and creates a switch entity for each. Where the REST endpoint is unavailable, WireGuard listing falls back to the legacy API with a warning in the log; IPSec user connections are then unavailable, and switching uses the REST endpoint as well.
 
 ### Update Interval Configuration
 
@@ -108,9 +108,11 @@ All credentials (username and password) are securely stored by Home Assistant:
 
 After configuration, you will find the following entities for each VPN connection:
 
+Entity IDs combine the slugified device name — including the protocol suffix for connections created by this integration version — with a fixed suffix: the endpoint sensor of an "Office VPN" WireGuard connection is `sensor.office_vpn_wireguard_endpoint` (IPSec: `sensor.office_vpn_ipsec_endpoint`). The connection UID is part of the internal `unique_id`, not of the entity ID; copy the actual entity ID from Home Assistant if it differs.
+
 ### Switch
 - Purpose: Turn VPN connections on and off (Enabled/Disabled)
-- Entity ID: `switch.fritzbox_vpn_<connection_uid>_switch`
+- Entity ID: `switch.<device_name_slug>`
 - Name: Uses the VPN connection name from the device
 - Status: Shows if the VPN is activated (on) or deactivated (off)
 
@@ -118,14 +120,14 @@ After configuration, you will find the following entities for each VPN connectio
 
 1. Connected Binary Sensor
    - Purpose: Shows if the VPN connection is actively connected
-   - Entity ID: `binary_sensor.fritzbox_vpn_<connection_uid>_connected`
+   - Entity ID: `binary_sensor.<device_name_slug>_connected`
    - Value: `on` if connected, `off` if not connected
 
 ### Sensor
 
 1. Status Sensor
    - Purpose: Shows the combined VPN status as text
-   - Entity ID: `sensor.fritzbox_vpn_<connection_uid>_status`
+   - Entity ID: `sensor.<device_name_slug>_status`
    - Values:
      - `connected` - VPN is enabled and connected
      - `enabled` - VPN is enabled but not connected
@@ -134,13 +136,24 @@ After configuration, you will find the following entities for each VPN connectio
 
 2. UID Sensor (disabled by default)
    - Purpose: Shows the unique connection ID (Connection UID)
-   - Entity ID: `sensor.fritzbox_vpn_<connection_uid>_uid`
-   - Value: The connection UID string (same as `<connection_uid>`)
+   - Entity ID: `sensor.<device_name_slug>_uid`
+   - Value: The connection UID string (the UID part of the entity's `unique_id`)
 
 3. VPN UID Sensor (disabled by default)
    - Purpose: Shows the internal VPN UID of the FritzBox
-   - Entity ID: `sensor.fritzbox_vpn_<connection_uid>_vpn_uid`
+   - Entity ID: `sensor.<device_name_slug>_vpn_uid`
    - Value: The internal VPN UID string (from `conn.get('uid')`)
+
+4. Endpoint Sensor
+   - Purpose: Shows the configured WireGuard endpoint of the VPN connection (domain or remote IP)
+   - Entity ID: `sensor.<device_name_slug>_endpoint`
+   - Value: The configured endpoint (`wgEndpoint`), otherwise the remote IP (`remoteIp`), otherwise `unknown`
+
+5. Endpoint Provider Sensor (only with the Whois/RDAP lookup enabled)
+   - Purpose: Shows the endpoint provider name for the endpoint IP from public RDAP data
+   - Entity ID: `sensor.<device_name_slug>_provider`
+   - Value: The endpoint provider/network name, or `unknown` if no lookup result is available
+   - Privacy: This sensor exists only after you explicitly enable "Look up endpoint provider via public Whois/RDAP" in the integration options (off by default). The resolved endpoint IP is then sent to the responsible regional RDAP server (selected via the IANA RDAP bootstrap); hostnames are resolved via DNS first.
 
 You can use these entities to:
 - Turn VPN connections on and off (switch)
@@ -182,19 +195,19 @@ Notify when a VPN should be connected but is not:
 alias: Fritz VPN disconnected alert
 triggers:
   - trigger: state
-    entity_id: binary_sensor.fritzbox_vpn_<connection_uid>_connected
+    entity_id: binary_sensor.<device_name_slug>_connected
     to: "off"
 conditions:
   - condition: state
-    entity_id: switch.fritzbox_vpn_<connection_uid>_switch
+    entity_id: switch.<device_name_slug>
     state: "on"
 actions:
   - action: notify.notify
     data:
-      message: "VPN {{ states('sensor.fritzbox_vpn_<connection_uid>_status') }} is not connected"
+      message: "VPN {{ states('sensor.<device_name_slug>_status') }} is not connected"
 ```
 
-Replace `<connection_uid>` with the UID shown on the disabled **Connection UID** sensor or in the switch attributes.
+Replace `<device_name_slug>` with the slugified VPN connection name (e.g. `office_vpn` for "Office VPN") — or copy the entity ID shown in Home Assistant.
 
 ## Diagnostics
 
@@ -222,6 +235,7 @@ Under **Settings → Devices & Services → Fritz!Box VPN → ⋮ → Download d
 ## Requirements
 
 - AVM FritzBox with WireGuard VPN support
+- FRITZ!OS 8.25 or newer (tested); IPSec/REST verified on FRITZ!OS 8.26 and 8.40
 - FritzBox firmware with WireGuard enabled
 - User with appropriate permissions on the FritzBox
 - **TR-064 must be enabled** in the FritzBox settings (required for API access)

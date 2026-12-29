@@ -26,6 +26,7 @@ from .const import (
 from .coordinator import FritzBoxVPNCoordinator
 from .entity_registry import (
     get_orphaned_entity_entries,
+    is_connection_device,
     remove_orphaned_entities,
     remove_unexpected_entity_entries,
     repair_entity_id_suffixes,
@@ -147,13 +148,7 @@ def _cleanup_empty_connection_devices(hass: HomeAssistant, entry_id: str) -> int
     removed = 0
 
     for device in dr.async_entries_for_config_entry(device_registry, entry_id):
-        is_connection_device = any(
-            identifier[0] == DOMAIN
-            and identifier[1] == entry_id
-            and len(identifier) == 3
-            for identifier in device.identifiers
-        )
-        if not is_connection_device:
+        if not is_connection_device(device, entry_id):
             continue
         if er.async_entries_for_device(entity_registry, device.id):
             continue
@@ -220,6 +215,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: FritzboxVpnConfigEntry) 
         entry.options,
         entry.entry_id,
         on_orphaned_removed=_on_orphaned_removed,
+        config_entry=entry,
     )
 
     try:
@@ -228,6 +224,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: FritzboxVpnConfigEntry) 
             "Initial data refresh successful. Found %d VPN connections",
             len(coordinator.data) if coordinator.data else 0,
         )
+    except ConfigEntryAuthFailed:
+        # Canonical reauth path: the coordinator already raised this.
+        raise
     except Exception as err:
         err_lower = str(err).lower()
         if any(ind in err_lower for ind in ERROR_INDICATOR_AUTH):
@@ -266,13 +265,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: FritzboxVpnConfigEntry) 
             )
 
     device_registry = dr.async_get(hass)
+    box_info = coordinator.box_info
+    parent_extra: dict[str, str] = {}
+    if box_info.get("os_version"):
+        parent_extra["sw_version"] = box_info["os_version"]
     parent_device = device_registry.async_get_or_create(
         config_entry_id=entry.entry_id,
         identifiers={(DOMAIN, entry.entry_id)},
         name=NAME_FRITZBOX,
         manufacturer=MANUFACTURER_AVM,
-        model=MODEL_FRITZBOX,
+        model=box_info.get("model") or MODEL_FRITZBOX,
         configuration_url=f"https://{host}",
+        **parent_extra,
     )
     runtime.parent_device_id = parent_device.id
     _LOGGER.info(

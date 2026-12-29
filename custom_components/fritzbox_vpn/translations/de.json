@@ -53,13 +53,15 @@
           "username": "Benutzername",
           "password": "Passwort (leer lassen, um das aktuelle Passwort beizubehalten)",
           "update_interval": "Update-Intervall (Sekunden, 5–3600, max. 1 h)",
-          "availability_mode": "Entitäts-Verfügbarkeit bei Poll-Fehlern"
+          "availability_mode": "Entitäts-Verfügbarkeit bei Poll-Fehlern",
+          "whois_lookup": "Endpunkt-Anbieter über öffentliches Whois/RDAP suchen"
         },
         "data_description": {
           "host": "FritzBox IP-Adresse oder Hostname",
           "password": "Passwort zur Authentifizierung gegen die FritzBox",
           "update_interval": "Update-Intervall in Sekunden",
           "availability_mode": "Verhalten der Entitäten bei kurzzeitigen Poll-Fehlern",
+          "whois_lookup": "Nur wenn aktiviert: Die aufgelöste Endpunkt-IP wird an den zuständigen regionalen RDAP-Server (Auswahl über die IANA-RDAP-Bootstrapdatei) gesendet, um den Endpunkt-Anbieter zu ermitteln; Hostnamen werden vorher per DNS aufgelöst. Standardmäßig deaktiviert.",
           "username": "Benutzername zur Authentifizierung gegen die FritzBox"
         }
       }
@@ -99,13 +101,15 @@
           "username": "Benutzername",
           "password": "Passwort (leer lassen, um aktuelles Passwort beizubehalten)",
           "update_interval": "Update-Intervall (Sekunden, 5–3600, max. 1 h)",
-          "availability_mode": "Entitäts-Verfügbarkeit bei Poll-Fehlern"
+          "availability_mode": "Entitäts-Verfügbarkeit bei Poll-Fehlern",
+          "whois_lookup": "Endpunkt-Anbieter über öffentliches Whois/RDAP suchen"
         },
         "data_description": {
           "host": "FritzBox IP-Adresse oder Hostname",
           "password": "Passwort zur Authentifizierung gegen die FritzBox",
           "update_interval": "Update-Intervall in Sekunden",
           "availability_mode": "Verhalten der Entitäten bei kurzzeitigen Poll-Fehlern",
+          "whois_lookup": "Nur wenn aktiviert: Die aufgelöste Endpunkt-IP wird an den zuständigen regionalen RDAP-Server (Auswahl über die IANA-RDAP-Bootstrapdatei) gesendet, um den Endpunkt-Anbieter zu ermitteln; Hostnamen werden vorher per DNS aufgelöst. Standardmäßig deaktiviert.",
           "username": "Benutzername zur Authentifizierung gegen die FritzBox"
         }
       },
@@ -171,6 +175,12 @@
           "disabled": "Deaktiviert",
           "unknown": "Unbekannt"
         }
+      },
+      "endpoint": {
+        "name": "Endpunkt"
+      },
+      "provider": {
+        "name": "Endpunkt-Anbieter"
       },
       "connection_uid": {
         "name": "Verbindungs-UID"

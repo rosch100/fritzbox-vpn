@@ -46,6 +46,10 @@ async def test_user_flow_create_entry(hass: HomeAssistant) -> None:
             "custom_components.fritzbox_vpn.flow_forms.validate_input",
             new=AsyncMock(return_value={"title": f"Fritz!Box VPN ({MOCK_HOST})"}),
         ),
+        patch(
+            "custom_components.fritzbox_vpn.async_setup_entry",
+            new=AsyncMock(return_value=True),
+        ),
     ):
         result = await hass.config_entries.flow.async_init(
             DOMAIN, context={"source": SOURCE_USER}
@@ -61,9 +65,94 @@ async def test_user_flow_create_entry(hass: HomeAssistant) -> None:
                 CONF_PASSWORD: MOCK_PASSWORD,
             },
         )
+        await hass.async_block_till_done()
 
     assert result["type"] == FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_HOST] == MOCK_HOST
+
+
+@pytest.mark.asyncio
+async def test_user_flow_aborts_for_duplicate_host(hass: HomeAssistant) -> None:
+    """Manual flow aborts when an entry for the host already exists."""
+    existing = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_HOST: MOCK_HOST,
+            CONF_USERNAME: MOCK_USERNAME,
+            CONF_PASSWORD: MOCK_PASSWORD,
+        },
+    )
+    existing.add_to_hass(hass)
+    with (
+        patch(
+            "custom_components.fritzbox_vpn.config_flow.get_existing_fritz_config",
+            new=AsyncMock(return_value=None),
+        ),
+        patch(
+            "custom_components.fritzbox_vpn.flow_forms.validate_input",
+            new=AsyncMock(return_value={"title": f"Fritz!Box VPN ({MOCK_HOST})"}),
+        ),
+        patch(
+            "custom_components.fritzbox_vpn.async_setup_entry",
+            new=AsyncMock(return_value=True),
+        ),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_USER}
+        )
+        assert result["type"] == FlowResultType.FORM
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                CONF_HOST: MOCK_HOST,
+                CONF_USERNAME: MOCK_USERNAME,
+                CONF_PASSWORD: MOCK_PASSWORD,
+            },
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] == FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
+
+
+@pytest.mark.asyncio
+async def test_user_flow_shows_form_when_autoconfig_host_configured(
+    hass: HomeAssistant,
+) -> None:
+    """Autoconfig for an already-configured host shows the form, no abort."""
+    existing_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_HOST: MOCK_HOST,
+            CONF_USERNAME: MOCK_USERNAME,
+            CONF_PASSWORD: MOCK_PASSWORD,
+        },
+    )
+    existing_entry.add_to_hass(hass)
+    existing_config = {
+        CONF_HOST: MOCK_HOST,
+        CONF_USERNAME: MOCK_USERNAME,
+        CONF_PASSWORD: MOCK_PASSWORD,
+    }
+    validate_input = AsyncMock(return_value={"title": f"Fritz!Box VPN ({MOCK_HOST})"})
+    with (
+        patch(
+            "custom_components.fritzbox_vpn.config_flow.get_existing_fritz_config",
+            new=AsyncMock(return_value=existing_config),
+        ),
+        patch(
+            "custom_components.fritzbox_vpn.flow_forms.validate_input",
+            new=validate_input,
+        ),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_USER}
+        )
+
+    assert result["type"] == FlowResultType.FORM
+    assert result["step_id"] == "user"
+    validate_input.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -125,9 +214,15 @@ async def test_reauth_updates_credentials(
     """Reauth flow updates entry data after successful validation."""
     mock_config_entry.add_to_hass(hass)
 
-    with patch(
-        "custom_components.fritzbox_vpn.flow_forms.validate_input",
-        new=AsyncMock(return_value={"title": mock_config_entry.title}),
+    with (
+        patch(
+            "custom_components.fritzbox_vpn.flow_forms.validate_input",
+            new=AsyncMock(return_value={"title": mock_config_entry.title}),
+        ),
+        patch(
+            "custom_components.fritzbox_vpn.async_setup_entry",
+            new=AsyncMock(return_value=True),
+        ),
     ):
         result = await hass.config_entries.flow.async_init(
             DOMAIN,
@@ -145,6 +240,7 @@ async def test_reauth_updates_credentials(
             result["flow_id"],
             {CONF_USERNAME: "new-user", CONF_PASSWORD: "new-pass"},
         )
+        await hass.async_block_till_done()
 
     assert result["type"] == FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"

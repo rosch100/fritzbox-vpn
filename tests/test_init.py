@@ -27,6 +27,7 @@ async def test_setup_entry_success(
 
     mock_coordinator = AsyncMock()
     mock_coordinator.data = MOCK_VPN_CONNECTIONS
+    mock_coordinator.box_info = {}
     mock_coordinator.async_config_entry_first_refresh = AsyncMock()
     mock_coordinator.fritz_session = AsyncMock()
     mock_coordinator.fritz_session.async_close = AsyncMock()
@@ -57,6 +58,43 @@ async def test_setup_entry_success(
 
 
 @pytest.mark.asyncio
+async def test_setup_entry_parent_device_box_info(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Setup passes reported model and FRITZ!OS version to the parent device."""
+    mock_config_entry.add_to_hass(hass)
+
+    mock_coordinator = AsyncMock()
+    mock_coordinator.data = MOCK_VPN_CONNECTIONS
+    mock_coordinator.box_info = {"model": "FRITZ!Box 7590", "os_version": "7.57"}
+    mock_coordinator.async_config_entry_first_refresh = AsyncMock()
+    mock_coordinator.fritz_session = AsyncMock()
+    mock_coordinator.fritz_session.async_close = AsyncMock()
+
+    with (
+        patch(
+            "custom_components.fritzbox_vpn.FritzBoxVPNCoordinator",
+            return_value=mock_coordinator,
+        ),
+        patch.object(
+            hass.config_entries,
+            "async_forward_entry_setups",
+            AsyncMock(return_value=True),
+        ),
+    ):
+        assert await async_setup_entry(hass, mock_config_entry)
+
+    parent = dr.async_get(hass).async_get_device_by_identifier(
+        (DOMAIN, mock_config_entry.entry_id),
+        mock_config_entry.entry_id,
+    )
+    assert parent is not None
+    assert parent.manufacturer == "AVM"
+    assert parent.model == "FRITZ!Box 7590"
+    assert parent.sw_version == "7.57"
+
+
+@pytest.mark.asyncio
 async def test_setup_entry_auth_failed(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry
 ) -> None:
@@ -66,6 +104,26 @@ async def test_setup_entry_auth_failed(
     mock_coordinator = AsyncMock()
     mock_coordinator.async_config_entry_first_refresh = AsyncMock(
         side_effect=ValueError("Login failed: Invalid SID")
+    )
+
+    with patch(
+        "custom_components.fritzbox_vpn.FritzBoxVPNCoordinator",
+        return_value=mock_coordinator,
+    ):
+        with pytest.raises(ConfigEntryAuthFailed):
+            await async_setup_entry(hass, mock_config_entry)
+
+
+@pytest.mark.asyncio
+async def test_setup_entry_auth_failed_propagates_from_coordinator(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """ConfigEntryAuthFailed from the first refresh propagates unchanged."""
+    mock_config_entry.add_to_hass(hass)
+
+    mock_coordinator = AsyncMock()
+    mock_coordinator.async_config_entry_first_refresh = AsyncMock(
+        side_effect=ConfigEntryAuthFailed("Authentication failed")
     )
 
     with patch(

@@ -42,9 +42,7 @@ rules:
   discovery: done
   docs-data-update: done
   docs-examples: done
-  docs-known-limitations:
-    status: exempt
-    comment: WireGuard-only; no IPsec/OpenVPN in Fritz!OS API used here
+  docs-known-limitations: done
   docs-supported-devices: done
   docs-supported-functions: done
   docs-troubleshooting: done
@@ -59,7 +57,7 @@ rules:
   reconfiguration-flow: done
   repair-issues:
     status: exempt
-    comment: cleanup and entity-id repair provided via options flow and services
+    comment: credential failures raise ConfigEntryAuthFailed into the reauthentication flow; cleanup and entity-id repair provided via options flow and services
   stale-devices: done
 
   # Platinum

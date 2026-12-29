@@ -36,6 +36,8 @@ async def test_diagnostics_redacts_credentials(
 
     assert result["host"] == mock_config_entry.data["host"]
     assert result["vpn_connection_count"] == 2
+    # Endpoint comes from the SSOT resolver; sample data reports none.
+    assert result["vpn_connections"][0]["endpoint"] is None
     entry_data = result["entry"].get("data", {})
     assert entry_data.get("password") != mock_config_entry.data["password"]
 

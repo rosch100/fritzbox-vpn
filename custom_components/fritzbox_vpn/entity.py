@@ -16,13 +16,16 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import (
     ATTR_STATUS,
     ATTR_UID,
+    ATTR_VPN_PROTOCOL,
     ATTR_VPN_UID,
-    DEFAULT_NAME_UNKNOWN,
     DOMAIN,
     MANUFACTURER_AVM,
-    MODEL_WIREGUARD_VPN,
+    connection_device_model,
+    connection_device_name,
+    vpn_protocol_label,
 )
 from .coordinator import FritzBoxVPNCoordinator
+from .entity_registry import connection_device_identifiers
 from .models import FritzboxVpnConfigEntry, RuntimePlatform, runtime_from_entry
 from .uid_identity import entity_unique_id
 
@@ -98,12 +101,12 @@ def vpn_device_info(
     connection_payload: dict[str, Any],
     parent_device_id: str | None,
 ) -> DeviceInfo:
-    """Device registry entry for one WireGuard VPN connection."""
+    """Device registry entry for one VPN connection (WireGuard or IPSec)."""
     info = DeviceInfo(
-        identifiers={(DOMAIN, entry.entry_id, connection_uid)},
-        name=connection_payload.get(API_KEY_NAME, DEFAULT_NAME_UNKNOWN),
+        identifiers=connection_device_identifiers(entry.entry_id, connection_uid),
+        name=connection_device_name(connection_payload),
         manufacturer=MANUFACTURER_AVM,
-        model=MODEL_WIREGUARD_VPN,
+        model=connection_device_model(connection_payload),
     )
     if device_info_supports_via_device_id():
         if not parent_device_id:
@@ -146,7 +149,7 @@ def vpn_switch_attributes(
     if conn is None:
         return {}
     resolved = coordinator.resolve_connection_uid(connection_uid)
-    return {
+    attributes: dict[str, Any] = {
         API_KEY_NAME: conn.get(API_KEY_NAME),
         ATTR_UID: resolved,
         ATTR_VPN_UID: conn.get(API_KEY_UID),
@@ -154,6 +157,10 @@ def vpn_switch_attributes(
         API_KEY_CONNECTED: conn.get(API_KEY_CONNECTED, False),
         ATTR_STATUS: coordinator.get_vpn_status(resolved),
     }
+    protocol = vpn_protocol_label(conn)
+    if protocol is not None:
+        attributes[ATTR_VPN_PROTOCOL] = protocol
+    return attributes
 
 
 def raise_toggle_failed(vpn_name: str, error: str = "") -> None:
@@ -209,6 +216,14 @@ class FritzBoxVPNEntity(CoordinatorEntity):
     def available(self) -> bool:
         """True if coordinator has valid data and this connection is present."""
         return connection_available(self.coordinator, self._connection_uid)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Protocol indication (WireGuard/IPSec) from the live connection."""
+        protocol = vpn_protocol_label(self._vpn_connection())
+        if protocol is None:
+            return {}
+        return {ATTR_VPN_PROTOCOL: protocol}
 
     @callback
     def _handle_coordinator_update(self) -> None:
