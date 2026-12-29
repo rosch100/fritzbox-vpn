@@ -17,6 +17,7 @@ from .const import (
     UNIQUE_ID_PREFIX,
     UNIQUE_ID_SUFFIX_SWITCH,
     UNIQUE_ID_SUFFIXES,
+    bare_connection_name,
 )
 from .models import runtime_from_hass
 from .uid_identity import entity_unique_id
@@ -165,11 +166,15 @@ def is_connection_device(device: dr.DeviceEntry, entry_id: str) -> bool:
 
 
 def connection_names_from_devices(hass: HomeAssistant, entry_id: str) -> dict[str, str]:
-    """Connection UID → device name for this config entry."""
+    """Connection UID → raw box connection name for this config entry.
+
+    The protocol decoration in device names (``name (IPSec)``) is
+    stripped: identity logic compares against raw payload names.
+    """
     device_registry = dr.async_get(hass)
     names: dict[str, str] = {}
     for device in dr.async_entries_for_config_entry(device_registry, entry_id):
-        device_name = (device.name or "").strip()
+        device_name = bare_connection_name((device.name or "").strip())
         uid = _connection_uid_on_device(device, entry_id)
         if not device_name or uid is None:
             continue

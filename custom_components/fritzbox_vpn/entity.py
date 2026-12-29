@@ -14,20 +14,15 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
-    ACCESS_TYPE_IPSEC_USER,
-    ACCESS_TYPE_WIREGUARD,
-    API_KEY_ACCESS_TYPE,
     ATTR_STATUS,
     ATTR_UID,
     ATTR_VPN_PROTOCOL,
     ATTR_VPN_UID,
-    DEFAULT_NAME_UNKNOWN,
     DOMAIN,
     MANUFACTURER_AVM,
-    MODEL_IPSEC_VPN,
-    MODEL_WIREGUARD_VPN,
-    VPN_PROTOCOL_IPSEC,
-    VPN_PROTOCOL_WIREGUARD,
+    connection_device_model,
+    connection_device_name,
+    vpn_protocol_label,
 )
 from .coordinator import FritzBoxVPNCoordinator
 from .entity_registry import connection_device_identifiers
@@ -100,26 +95,6 @@ def parent_device_id_from_entry(entry: FritzboxVpnConfigEntry) -> str | None:
     return runtime.parent_device_id
 
 
-def vpn_protocol_label(connection_payload: dict[str, Any] | None) -> str | None:
-    """Display label for the connection protocol, from the payload access_type.
-
-    Legacy listings carry no access_type; they only ever contained
-    WireGuard connections, so a missing value maps to WireGuard.
-    Unknown future access types yield None (no protocol indication).
-    """
-    if connection_payload is None:
-        return None
-    access_type = connection_payload.get(API_KEY_ACCESS_TYPE)
-    if access_type is None:
-        return VPN_PROTOCOL_WIREGUARD
-    normalized = str(access_type).strip()
-    if normalized == ACCESS_TYPE_IPSEC_USER:
-        return VPN_PROTOCOL_IPSEC
-    if normalized == ACCESS_TYPE_WIREGUARD:
-        return VPN_PROTOCOL_WIREGUARD
-    return None
-
-
 def vpn_device_info(
     entry: FritzboxVpnConfigEntry,
     connection_uid: str,
@@ -127,17 +102,11 @@ def vpn_device_info(
     parent_device_id: str | None,
 ) -> DeviceInfo:
     """Device registry entry for one VPN connection (WireGuard or IPSec)."""
-    protocol = vpn_protocol_label(connection_payload)
-    device_name = connection_payload.get(API_KEY_NAME, DEFAULT_NAME_UNKNOWN)
-    if protocol is not None:
-        device_name = f"{device_name} ({protocol})"
     info = DeviceInfo(
         identifiers=connection_device_identifiers(entry.entry_id, connection_uid),
-        name=device_name,
+        name=connection_device_name(connection_payload),
         manufacturer=MANUFACTURER_AVM,
-        model=MODEL_IPSEC_VPN
-        if protocol == VPN_PROTOCOL_IPSEC
-        else MODEL_WIREGUARD_VPN,
+        model=connection_device_model(connection_payload),
     )
     if device_info_supports_via_device_id():
         if not parent_device_id:

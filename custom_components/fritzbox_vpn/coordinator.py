@@ -55,10 +55,13 @@ from .const import (
     STATUS_UNKNOWN,
     UPDATE_INTERVAL_MAX,
     UPDATE_INTERVAL_MIN,
+    connection_device_model,
+    connection_device_name,
     host_from_config,
 )
 from .entity_registry import (
     connection_names_from_devices,
+    get_connection_device,
     remap_connection_uids,
     remove_superseded_connection_generations,
 )
@@ -409,6 +412,43 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
                 return  # keep prior cache so the next poll retries
         self._box_info = info
 
+    def _sync_connection_device_labels(self, connections: dict[str, Any]) -> None:
+        """Keep connection device name/model protocol labels in sync.
+
+        Home Assistant treats DeviceInfo name/model as defaults applied
+        only when a device is first created, so existing devices would
+        never gain the (IPSec)/(WireGuard) label from entity registration
+        alone. Updates are skipped when a user-defined name exists in
+        effect (name_by_user still wins in the UI) or nothing changed.
+        """
+        if not self.entry_id:
+            return
+        device_registry = dr.async_get(self.hass)
+        for uid, conn in connections.items():
+            if not isinstance(conn, dict):
+                continue
+            device = get_connection_device(device_registry, self.entry_id, uid)
+            if device is None:
+                continue
+            updates: dict[str, str] = {}
+            name = connection_device_name(conn)
+            if device.name != name:
+                updates["name"] = name
+            model = connection_device_model(conn)
+            if device.model != model:
+                updates["model"] = model
+            if not updates:
+                continue
+            try:
+                device_registry.async_update_device(device.id, **updates)
+            except Exception as err:  # isolation is the contract here
+                _LOGGER.debug(
+                    "Connection device label update failed for %s (%s: %s)",
+                    uid,
+                    type(err).__name__,
+                    err,
+                )
+
     def _is_auth_error(self, error: Exception) -> bool:
         """True if error message indicates credential/authentication failure."""
         return any(ind in str(error).lower() for ind in AUTH_INDICATORS)
@@ -703,6 +743,7 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
             self._remember_connection_names(connections)
             self._log_uid_delta(current_uids)
             self._apply_uid_remap_if_needed(connections)
+            self._sync_connection_device_labels(connections)
             if not self._in_recovery():
                 self._drop_superseded_generations(connections)
 

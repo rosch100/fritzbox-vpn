@@ -6,7 +6,7 @@ import time
 from collections.abc import Coroutine
 from copy import deepcopy
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 from aiohttp import ClientError
@@ -841,9 +841,12 @@ async def test_box_info_updates_parent_device_on_change(
     ):
         await coordinator._async_update_data()
         await coordinator._async_update_data()
-    registry.async_update_device.assert_called_once_with(
-        "parent1", model="FRITZ!Box 7590", sw_version="7.57"
-    )
+    parent_calls = [
+        c
+        for c in registry.async_update_device.call_args_list
+        if c.args and c.args[0] == "parent1"
+    ]
+    assert parent_calls == [call("parent1", model="FRITZ!Box 7590", sw_version="7.57")]
 
 
 @pytest.mark.asyncio
@@ -879,4 +882,9 @@ async def test_box_info_registry_failure_isolated_and_retried(
         registry.async_update_device.side_effect = None
         await coordinator._async_update_data()
     assert coordinator.box_info == {"model": "FRITZ!Box 7590", "os_version": "7.57"}
-    assert registry.async_update_device.call_count == 2
+    parent_calls = [
+        c
+        for c in registry.async_update_device.call_args_list
+        if c.args and c.args[0] == "parent1"
+    ]
+    assert len(parent_calls) == 2

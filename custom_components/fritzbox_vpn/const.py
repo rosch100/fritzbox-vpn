@@ -8,6 +8,7 @@ from homeassistant.const import CONF_HOST, CONF_PASSWORD
 
 DEFAULT_NAME_UNKNOWN = fritzboxvpn_const.DEFAULT_NAME_UNKNOWN
 NAME_FRITZBOX = fritzboxvpn_const.NAME_FRITZBOX
+API_KEY_NAME = fritzboxvpn_const.API_KEY_NAME
 API_KEY_ACCESS_TYPE = fritzboxvpn_const.API_KEY_ACCESS_TYPE
 ACCESS_TYPE_WIREGUARD = fritzboxvpn_const.ACCESS_TYPE_WIREGUARD
 ACCESS_TYPE_IPSEC_USER = fritzboxvpn_const.ACCESS_TYPE_IPSEC_USER
@@ -127,6 +128,62 @@ MODEL_WIREGUARD_VPN = "WireGuard VPN"
 MODEL_IPSEC_VPN = "IPSec VPN"
 VPN_PROTOCOL_WIREGUARD = "WireGuard"
 VPN_PROTOCOL_IPSEC = "IPSec"
+
+
+def vpn_protocol_label(
+    connection_payload: Mapping[str, Any] | None,
+) -> str | None:
+    """Display label for the connection protocol, from the payload access_type.
+
+    Legacy listings carry no access_type; they only ever contained
+    WireGuard connections, so a missing value maps to WireGuard.
+    Unknown future access types yield None (no protocol indication).
+    """
+    if connection_payload is None:
+        return None
+    access_type = connection_payload.get(API_KEY_ACCESS_TYPE)
+    if access_type is None:
+        return VPN_PROTOCOL_WIREGUARD
+    normalized = str(access_type).strip()
+    if normalized == ACCESS_TYPE_IPSEC_USER:
+        return VPN_PROTOCOL_IPSEC
+    if normalized == ACCESS_TYPE_WIREGUARD:
+        return VPN_PROTOCOL_WIREGUARD
+    return None
+
+
+def connection_device_name(connection_payload: Mapping[str, Any] | None) -> str:
+    """Device display name with protocol suffix, e.g. ``Office (IPSec)``."""
+    name = DEFAULT_NAME_UNKNOWN
+    if connection_payload is not None:
+        name = connection_payload.get(API_KEY_NAME, DEFAULT_NAME_UNKNOWN)
+    protocol = vpn_protocol_label(connection_payload)
+    if protocol is not None:
+        return f"{name} ({protocol})"
+    return str(name)
+
+
+def connection_device_model(connection_payload: Mapping[str, Any] | None) -> str:
+    """Device registry model matching the connection protocol."""
+    if vpn_protocol_label(connection_payload) == VPN_PROTOCOL_IPSEC:
+        return MODEL_IPSEC_VPN
+    return MODEL_WIREGUARD_VPN
+
+
+def bare_connection_name(device_name: str) -> str:
+    """Strip our protocol decoration from a device name, if present.
+
+    Identity logic (UID remap, generation collapse) compares device
+    names against raw box payload names, so it must see the undecorated
+    name even though the registry carries ``name (IPSec)`` style labels.
+    """
+    for protocol in (VPN_PROTOCOL_IPSEC, VPN_PROTOCOL_WIREGUARD):
+        suffix = f" ({protocol})"
+        if device_name.endswith(suffix):
+            return device_name[: -len(suffix)]
+    return device_name
+
+
 INTEGRATION_TITLE = "Fritz!Box VPN"
 NOTIFICATION_TITLE_AUTH_ERROR = "Fritz!Box VPN: Authentifizierungsfehler"
 

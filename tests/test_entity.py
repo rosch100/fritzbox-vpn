@@ -13,7 +13,10 @@ from custom_components.fritzbox_vpn.entity import (
     vpn_switch_attributes,
     vpn_unique_id,
 )
+from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from tests.fixtures import MOCK_VPN_CONNECTIONS
 
@@ -138,3 +141,36 @@ def test_vpn_switch_attributes_ipsec_protocol() -> None:
     coordinator.resolve_connection_uid = lambda uid: uid
     attrs = vpn_switch_attributes(coordinator, "conn-ipsec")
     assert attrs["vpn_protocol"] == "IPSec"
+
+
+@pytest.mark.asyncio
+async def test_sync_connection_device_labels_updates_existing_device(
+    hass: HomeAssistant, coordinator_with_data, mock_config_entry: MockConfigEntry
+) -> None:
+    """Existing devices gain the protocol label via coordinator sync.
+
+    HA applies DeviceInfo name/model only as defaults at creation, so a
+    pre-existing WireGuard-labeled device must be renamed explicitly.
+    """
+    device_registry = dr.async_get(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, "conn-ipsec")},
+        name="Remote IPSec",
+        model="WireGuard VPN",
+    )
+    coordinator_with_data._sync_connection_device_labels(
+        {
+            "conn-ipsec": {
+                "uid": "ipsec-1",
+                "name": "Remote IPSec",
+                "access_type": "2",
+                "active": True,
+                "connected": False,
+            }
+        }
+    )
+    updated = device_registry.async_get(device.id)
+    assert updated is not None
+    assert updated.name == "Remote IPSec (IPSec)"
+    assert updated.model == "IPSec VPN"
