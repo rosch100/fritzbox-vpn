@@ -58,7 +58,7 @@ TWINE_USERNAME=__token__ TWINE_PASSWORD=pypi-… twine upload dist/*
 
 ```bash
 python -m pip index versions fritzboxvpn
-python -m pip install "fritzboxvpn==1.0.0"
+python -m pip install "fritzboxvpn==1.1.1"
 ```
 
 ## Troubleshooting

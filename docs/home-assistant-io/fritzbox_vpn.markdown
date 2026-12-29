@@ -5,7 +5,7 @@ ha_category:
   - Binary sensor
   - Sensor
   - Switch
-ha_release: '2026.2'
+ha_release: '2026.8'
 ha_domain: fritzbox_vpn
 ha_config_flow: true
 ha_codeowners:
@@ -87,7 +87,7 @@ Options menu actions (no extra fields):
 
 ## Supported functionality
 
-For each WireGuard VPN connection on the router, the integration creates:
+For each VPN connection (WireGuard or IPSec), the integration creates:
 
 | Platform | Description |
 | --- | --- |
@@ -115,7 +115,7 @@ While recovery is active:
 - Orphan cleanup is paused so entities are not removed and `_2` / `_3` duplicates are not created
 - When the router returns and VPN **names** match uniquely **(1:1)**, changed connection UIDs are **remapped** onto the existing devices and entities
 
-Recovery ends after the minimum window has elapsed and a few stable non-empty polls succeed. A connection that was really removed on the router is confirmed only after several consecutive misses. If the VPN list stays empty long after the box answers again (about twice the minimum recovery window), recovery clears so cleanup cannot hang forever. Long maintenance power-offs are supported the same way: wait for the box to return; no manual reload is required.
+Recovery ends after the minimum window has elapsed and a few stable non-empty polls succeed. A connection that was really removed on the router is confirmed only after several consecutive misses. If the VPN list stays empty long after the box answers again (about twice the minimum recovery window), recovery clears so cleanup cannot hang forever. Long power-offs work the same way; no manual reload is required.
 
 ## Use cases
 
@@ -131,19 +131,19 @@ Notify when a VPN should be connected but is not:
 alias: "FRITZ! VPN disconnected alert"
 triggers:
   - trigger: state
-    entity_id: binary_sensor.fritzbox_vpn_<connection_uid>_connected
+    entity_id: binary_sensor.<device_name_slug>_connected
     to: "off"
 conditions:
   - condition: state
-    entity_id: switch.fritzbox_vpn_<connection_uid>_switch
+    entity_id: switch.<device_name_slug>
     state: "on"
 actions:
   - action: notify.notify
     data:
-      message: "VPN {{ states('sensor.fritzbox_vpn_<connection_uid>_status') }} is not connected"
+      message: "VPN {{ states('sensor.<device_name_slug>_status') }} is not connected"
 ```
 
-Replace `<connection_uid>` with the value from the switch attributes or the **Connection UID** sensor.
+Replace `<device_name_slug>` with the slugified device name including the protocol suffix (e.g. `office_vpn_wireguard`), or copy the entity ID from Home Assistant.
 
 ## Actions
 
