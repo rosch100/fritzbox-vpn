@@ -14,8 +14,10 @@ permissions:
   contents: write
   pull-requests: write
 
+# Include the review id so a human review cannot cancel or replace a
+# CodeRabbit approval run that is about to enable auto-merge.
 concurrency:
-  group: auto-merge-${{ github.event.pull_request.number }}
+  group: auto-merge-${{ github.event.pull_request.number }}-${{ github.event.review.id }}
   cancel-in-progress: true
 
 jobs:
