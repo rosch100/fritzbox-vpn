@@ -72,6 +72,10 @@ from .parsing import (
 _LOGGER = logging.getLogger(__name__)
 
 
+class _RestListingStatusError(ConnectionError):
+    """REST listing answered with an HTTP error status (legacy fallback allowed)."""
+
+
 class FritzBoxVPNSession:
     """Session manager for Fritz!Box Web-UI API."""
 
@@ -151,7 +155,10 @@ class FritzBoxVPNSession:
             raise ValueError(ERROR_MSG_INVALID_SID_403)
         if response.status != HTTP_STATUS_OK:
             self.invalidate_session()
-            raise ConnectionError(
+            error_type = (
+                _RestListingStatusError if source == " via REST" else ConnectionError
+            )
+            raise error_type(
                 f"Failed to get VPN connections{source}: HTTP {response.status}"
             )
 
@@ -390,6 +397,8 @@ class FritzBoxVPNSession:
                 if box is None:
                     return None
                 return normalize_box_connections(box)
+        except _RestListingStatusError:
+            raise
         except (ClientConnectorError, OSError) as err:
             self._raise_transport_error(err)
 
@@ -429,11 +438,20 @@ class FritzBoxVPNSession:
         session, sid = await self.async_get_session()
         preferred = self._listing_mode
 
+        failed_mode: str | None = None
         if preferred is not None:
-            result = await self._fetch_listing_by_mode(preferred, session, sid)
-            if result is not None:
-                return result
-            self._listing_mode = None
+            try:
+                result = await self._fetch_listing_by_mode(preferred, session, sid)
+            except _RestListingStatusError as err:
+                _LOGGER.warning(
+                    "VPN REST listing failed (%s); probing legacy listing", err
+                )
+                failed_mode = preferred
+                self._listing_mode = None
+            else:
+                if result is not None:
+                    return result
+                self._listing_mode = None
 
         # IPSec user connections are only exposed via the REST listing
         # (verified on FRITZ!OS 8.26 and 8.40), so probe it first in IPSec
@@ -445,9 +463,17 @@ class FritzBoxVPNSession:
             else LISTING_PROBE_ORDER
         )
         for mode in modes:
-            if mode == preferred:
+            if mode in (preferred, failed_mode):
                 continue
-            result = await self._fetch_listing_by_mode(mode, session, sid)
+            try:
+                result = await self._fetch_listing_by_mode(mode, session, sid)
+            except _RestListingStatusError as err:
+                if mode != LISTING_MODE_REST:
+                    raise
+                _LOGGER.warning(
+                    "VPN REST listing failed (%s); trying legacy listing", err
+                )
+                continue
             if result is not None:
                 if self.include_ipsec and mode != LISTING_MODE_REST:
                     _LOGGER.warning(

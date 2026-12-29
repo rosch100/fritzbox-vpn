@@ -1,6 +1,6 @@
 [project]
 name = "fritzboxvpn"
-version = "1.1.0"
+version = "1.1.1"
 description = "Async Python library for AVM Fritz!Box WireGuard and IPSec user VPN (Web UI / REST API)"
 readme = "README.md"
 requires-python = ">=3.11"

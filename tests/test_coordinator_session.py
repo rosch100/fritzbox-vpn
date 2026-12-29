@@ -12,6 +12,8 @@ from fritzboxvpn.const import (
     AUTH_HEADER_PREFIX,
     HEADER_CLIENT_NAME,
     HEADER_VALUE_CLIENT_NAME,
+    LISTING_MODE_DATA_LUA,
+    LISTING_MODE_REST,
 )
 
 from tests.aiohttp_mock import MockAiohttpResponse, QueuedAiohttpSession, json_response
@@ -263,6 +265,61 @@ async def test_session_fritzos_840_rest_listing_after_data_lua_miss() -> None:
     headers = rest_gets[0][2].get("headers") or {}
     assert headers.get(hdrs.AUTHORIZATION) == f"{AUTH_HEADER_PREFIX}deadbeef"
     assert headers.get(HEADER_CLIENT_NAME) == HEADER_VALUE_CLIENT_NAME
+
+
+@pytest.mark.asyncio
+async def test_session_rest_500_falls_back_to_data_lua() -> None:
+    """REST HTTP 500 in IPSec mode falls back to the legacy WireGuard listing."""
+    http = QueuedAiohttpSession(
+        [
+            *_login_sequence(),
+            MockAiohttpResponse(500, text="internal error"),
+            json_response(MOCK_DATA_LUA_JSON),
+        ]
+    )
+    fb = FritzBoxVPNSession(
+        http, MOCK_HOST, MOCK_USERNAME, MOCK_PASSWORD, include_ipsec=True
+    )
+    connections = await fb.async_get_vpn_connections()
+    assert "conn-abc" in connections
+    assert fb._listing_mode == LISTING_MODE_DATA_LUA
+
+
+@pytest.mark.asyncio
+async def test_session_cached_rest_500_falls_back_to_data_lua() -> None:
+    """A cached REST mode failing with HTTP 500 re-probes via legacy listing."""
+    http = QueuedAiohttpSession(
+        [
+            *_login_sequence(),
+            MockAiohttpResponse(500, text="internal error"),
+            json_response(MOCK_DATA_LUA_JSON),
+        ]
+    )
+    fb = FritzBoxVPNSession(
+        http, MOCK_HOST, MOCK_USERNAME, MOCK_PASSWORD, include_ipsec=True
+    )
+    fb._listing_mode = LISTING_MODE_REST
+    connections = await fb.async_get_vpn_connections()
+    assert "conn-abc" in connections
+    assert fb._listing_mode == LISTING_MODE_DATA_LUA
+
+
+@pytest.mark.asyncio
+async def test_session_rest_403_keeps_invalid_sid_handling() -> None:
+    """REST 403 still uses invalid-SID retry instead of the legacy fallback."""
+    http = QueuedAiohttpSession(
+        [
+            *_login_sequence(),
+            MockAiohttpResponse(403, text="forbidden"),
+            *_login_sequence(),
+            MockAiohttpResponse(403, text="forbidden"),
+        ]
+    )
+    fb = FritzBoxVPNSession(
+        http, MOCK_HOST, MOCK_USERNAME, MOCK_PASSWORD, include_ipsec=True
+    )
+    with pytest.raises(ValueError, match="Invalid SID"):
+        await fb.async_get_vpn_connections()
 
 
 @pytest.mark.asyncio
