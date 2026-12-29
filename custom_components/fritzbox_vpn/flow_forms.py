@@ -39,6 +39,10 @@ from .whois import resolve_whois_lookup
 
 _LOGGER = logging.getLogger(__name__)
 
+_PASSWORD_SELECTOR = selector.TextSelector(
+    selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+)
+
 
 class CannotConnect(HomeAssistantError):
     """Error to indicate we cannot connect."""
@@ -117,7 +121,7 @@ def credentials_schema(
         {
             vol.Required(CONF_HOST, default=host_default): str,
             vol.Required(CONF_USERNAME, default=username_default): str,
-            vol.Required(CONF_PASSWORD, default=password_default): str,
+            vol.Required(CONF_PASSWORD, default=password_default): _PASSWORD_SELECTOR,
         }
     )
 
@@ -145,7 +149,7 @@ def configure_schema(
         {
             vol.Required(CONF_HOST, default=host_default): str,
             vol.Required(CONF_USERNAME, default=username_default): str,
-            vol.Optional(CONF_PASSWORD, default=""): str,
+            vol.Optional(CONF_PASSWORD, default=""): _PASSWORD_SELECTOR,
             vol.Required(
                 CONF_UPDATE_INTERVAL, default=default_update_interval
             ): vol.All(
@@ -196,7 +200,7 @@ def reauth_schema(username_default: str) -> vol.Schema:
     return vol.Schema(
         {
             vol.Required(CONF_USERNAME, default=username_default): str,
-            vol.Required(CONF_PASSWORD): str,
+            vol.Required(CONF_PASSWORD): _PASSWORD_SELECTOR,
         }
     )
 

@@ -23,6 +23,7 @@ from custom_components.fritzbox_vpn.flow_forms import (
     confirm_checkbox_schema,
     confirm_schema,
     credentials_defaults,
+    credentials_schema,
     fill_password_if_missing,
     reauth_schema,
     set_validation_error,
@@ -33,6 +34,7 @@ from custom_components.fritzbox_vpn.flow_forms import (
 )
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import selector
 
 from tests.fixtures import MOCK_HOST, MOCK_PASSWORD, MOCK_USERNAME
 
@@ -107,6 +109,27 @@ def test_configure_schema_whois_lookup_defaults_off() -> None:
 
     resubmit_schema = configure_schema_for_resubmit({CONF_WHOIS_LOOKUP: True})
     assert _schema_field_default(resubmit_schema, CONF_WHOIS_LOOKUP) is True
+
+
+def _password_validator(schema: vol.Schema) -> object:
+    """Return the validator registered for the password field."""
+    for marker, validator in schema.schema.items():
+        if marker.schema == CONF_PASSWORD:
+            return validator
+    raise AssertionError("Password field not found in schema")
+
+
+def test_password_fields_use_masked_selector() -> None:
+    """All credential forms mask the password (HACS review requirement)."""
+    schemas = (
+        credentials_schema(MOCK_HOST, MOCK_USERNAME, MOCK_PASSWORD),
+        configure_schema({}, {}),
+        reauth_schema(MOCK_USERNAME),
+    )
+    for schema in schemas:
+        validator = _password_validator(schema)
+        assert isinstance(validator, selector.TextSelector)
+        assert validator.config["type"] == selector.TextSelectorType.PASSWORD.value
 
 
 def test_config_and_options_whois_lookup_strict_bool() -> None:
