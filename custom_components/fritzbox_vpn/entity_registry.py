@@ -106,15 +106,49 @@ def get_orphaned_entity_entries(
     return (to_remove, None)
 
 
+def connection_device_identifiers(entry_id: str, uid: str) -> set[tuple[str, ...]]:
+    """Identifiers for a connection device: canonical + legacy shape.
+
+    Home Assistant scoped device identifiers to (domain, key) per config
+    entry; devices registered by older releases carry the legacy
+    (domain, entry_id, uid) tuple. Issuing both lets the registry merge
+    into the existing device instead of creating a duplicate.
+    """
+    return {(DOMAIN, uid), (DOMAIN, entry_id, uid)}
+
+
+def get_connection_device(
+    device_registry: dr.DeviceRegistry, entry_id: str, uid: str
+) -> dr.DeviceEntry | None:
+    """Device for a connection UID via the scoped lookup (legacy fallback)."""
+    device = device_registry.async_get_device_by_identifier((DOMAIN, uid), entry_id)
+    if device is not None:
+        return device
+    # Legacy 3-tuple shape from older releases; registry matching is by
+    # exact tuple values, so this finds pre-migration devices as-is.
+    legacy = device_registry.async_get_devices(
+        identifiers={(DOMAIN, entry_id, uid)}, config_entry_id=entry_id
+    )
+    return legacy[0] if legacy else None
+
+
 def _connection_uid_on_device(device: dr.DeviceEntry, entry_id: str) -> str | None:
     """VPN connection UID stored on a device identifier, if any."""
     for identifier in device.identifiers:
-        if len(identifier) != 3:
+        if not identifier or identifier[0] != DOMAIN:
             continue
-        if identifier[0] != DOMAIN or identifier[1] != entry_id:
-            continue
-        return identifier[2]
+        # Canonical (DOMAIN, uid); the parent device carries entry_id here.
+        if len(identifier) == 2 and identifier[1] != entry_id:
+            return identifier[1]
+        # Legacy (DOMAIN, entry_id, uid) from older releases.
+        if len(identifier) == 3 and identifier[1] == entry_id:
+            return identifier[2]
     return None
+
+
+def is_connection_device(device: dr.DeviceEntry, entry_id: str) -> bool:
+    """True when the device represents one VPN connection of this entry."""
+    return _connection_uid_on_device(device, entry_id) is not None
 
 
 def connection_names_from_devices(hass: HomeAssistant, entry_id: str) -> dict[str, str]:
@@ -443,14 +477,10 @@ def remap_connection_uids(
         planned_entities.setdefault(old_uid, []).append((entry, new_unique_id))
 
     for old_uid, new_uid in old_to_new.items():
-        device = device_registry.async_get_device(
-            identifiers={(DOMAIN, entry_id, old_uid)}
-        )
+        device = get_connection_device(device_registry, entry_id, old_uid)
         if device is None:
             continue
-        existing_new = device_registry.async_get_device(
-            identifiers={(DOMAIN, entry_id, new_uid)}
-        )
+        existing_new = get_connection_device(device_registry, entry_id, new_uid)
         if existing_new is not None and existing_new.id != device.id:
             _LOGGER.error(
                 "Cannot remap device UID %s → %s; target device already exists",
@@ -475,8 +505,10 @@ def remap_connection_uids(
             )
         if device is not None:
             new_identifiers = set(device.identifiers)
-            new_identifiers.discard((DOMAIN, entry_id, old_uid))
-            new_identifiers.add((DOMAIN, entry_id, new_uid))
+            new_identifiers.difference_update(
+                connection_device_identifiers(entry_id, old_uid)
+            )
+            new_identifiers.update(connection_device_identifiers(entry_id, new_uid))
             device_registry.async_update_device(
                 device.id, new_identifiers=new_identifiers
             )
@@ -583,7 +615,7 @@ def repair_orphan_base_suffix_merges(
             )
 
     for uid in orphan_uids:
-        device = device_registry.async_get_device(identifiers={(DOMAIN, entry_id, uid)})
+        device = get_connection_device(device_registry, entry_id, uid)
         if device is None:
             continue
         if er.async_entries_for_device(registry, device.id):
@@ -635,7 +667,7 @@ def remove_orphaned_entities(
 
     device_registry = dr.async_get(hass)
     for uid in uids_removed:
-        device = device_registry.async_get_device(identifiers={(DOMAIN, entry_id, uid)})
+        device = get_connection_device(device_registry, entry_id, uid)
         if device:
             device_registry.async_remove_device(device.id)
             _LOGGER.info(

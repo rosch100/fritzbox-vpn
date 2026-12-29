@@ -10,7 +10,12 @@ from custom_components.fritzbox_vpn.const import (
     UNIQUE_ID_SUFFIX_SWITCH,
 )
 from custom_components.fritzbox_vpn.coordinator import FritzBoxVPNCoordinator
-from custom_components.fritzbox_vpn.entity import setup_vpn_platform, vpn_unique_id
+from custom_components.fritzbox_vpn.entity import (
+    setup_vpn_platform,
+    vpn_device_info,
+    vpn_unique_id,
+)
+from custom_components.fritzbox_vpn.entity_registry import get_connection_device
 from custom_components.fritzbox_vpn.models import FritzboxVpnRuntimeData
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
@@ -243,3 +248,67 @@ async def test_same_name_on_two_live_uids_is_not_collapsed(
         vpn_unique_id("vpnconnection7117", UNIQUE_ID_SUFFIX_SWITCH),
         vpn_unique_id("vpnconnection7118", UNIQUE_ID_SUFFIX_SWITCH),
     }
+
+
+@pytest.mark.asyncio
+async def test_legacy_only_device_merges_on_platform_setup(
+    hass: HomeAssistant,
+) -> None:
+    """Pre-migration 3-tuple device merges with new DeviceInfo identifiers.
+
+    Regression: registering the device from DeviceInfo (which now carries
+    both identifier shapes) must reuse the legacy device instead of
+    creating a duplicate, and existing entities keep their device link.
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"host": "192.168.178.1", "username": "u", "password": "p"},
+    )
+    entry.add_to_hass(hass)
+    entry.mock_state(hass, ConfigEntryState.LOADED)
+    coordinator = FritzBoxVPNCoordinator(hass, entry.data, None, entry.entry_id)
+    entry.runtime_data = FritzboxVpnRuntimeData(coordinator=coordinator)
+
+    uid = "vpnconnection7117"
+    name = "Galaxy"
+    device_registry = dr.async_get(hass)
+    entity_registry = er.async_get(hass)
+    parent = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, entry.entry_id)},
+        name="Fritz!Box",
+    )
+    legacy_device = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, entry.entry_id, uid)},
+        name=name,
+    )
+    entity = entity_registry.async_get_or_create(
+        "switch",
+        DOMAIN,
+        vpn_unique_id(uid, UNIQUE_ID_SUFFIX_SWITCH),
+        config_entry=entry,
+        device_id=legacy_device.id,
+    )
+
+    info = vpn_device_info(entry, uid, _payload(uid, name), parent.id)
+    merged = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers=info["identifiers"],
+        name=info.get("name"),
+        manufacturer=info.get("manufacturer"),
+        model=info.get("model"),
+        via_device_id=info.get("via_device_id"),
+    )
+
+    assert merged.id == legacy_device.id
+    assert merged.identifiers == {(DOMAIN, uid), (DOMAIN, entry.entry_id, uid)}
+    assert entity_registry.async_get(entity.entity_id).device_id == legacy_device.id
+    found = get_connection_device(device_registry, entry.entry_id, uid)
+    assert found is not None and found.id == legacy_device.id
+    connection_devices = [
+        device
+        for device in dr.async_entries_for_config_entry(device_registry, entry.entry_id)
+        if device.id != parent.id
+    ]
+    assert len(connection_devices) == 1

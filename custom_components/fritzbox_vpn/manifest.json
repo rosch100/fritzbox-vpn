@@ -24,7 +24,7 @@
   "quality_scale": "gold",
   "requirements": [
     "fritzboxvpn==1.0.5",
-    "fritzconnection"
+    "fritzconnection==1.15.1"
   ],
   "ssdp": [
     {

@@ -26,6 +26,7 @@ from custom_components.fritzbox_vpn.entity import (
 )
 from custom_components.fritzbox_vpn.entity_registry import (
     count_repairable_entity_issues,
+    get_connection_device,
     get_orphan_base_suffix_merges,
     remap_connection_uids,
     repair_orphan_base_suffix_merges,
@@ -285,15 +286,8 @@ async def test_recovery_uid_remap_updates_registry_and_alias(
         )
         is None
     )
-    assert device_registry.async_get_device(
-        identifiers={(DOMAIN, entry.entry_id, "new-abc")}
-    )
-    assert (
-        device_registry.async_get_device(
-            identifiers={(DOMAIN, entry.entry_id, "old-abc")}
-        )
-        is None
-    )
+    assert get_connection_device(device_registry, entry.entry_id, "new-abc")
+    assert get_connection_device(device_registry, entry.entry_id, "old-abc") is None
 
     coordinator.async_set_updated_data(new)
     coordinator.last_update_success = True
@@ -703,9 +697,7 @@ async def test_uid_remap_records_only_applied_pairs(
     assert registry.async_get_entity_id(
         "switch", DOMAIN, vpn_unique_id("old-abc", UNIQUE_ID_SUFFIX_SWITCH)
     )
-    assert device_registry.async_get_device(
-        identifiers={(DOMAIN, entry.entry_id, "old-abc")}
-    )
+    assert get_connection_device(device_registry, entry.entry_id, "old-abc")
 
 
 @pytest.mark.asyncio
@@ -800,9 +792,5 @@ async def test_uid_remap_applies_only_when_all_platforms_and_device_succeed(
     assert registry.async_get_entity_id(
         "binary_sensor", DOMAIN, vpn_unique_id("new-abc", UNIQUE_ID_SUFFIX_CONNECTED)
     )
-    assert device_registry.async_get_device(
-        identifiers={(DOMAIN, entry.entry_id, "new-abc")}
-    )
-    assert device_registry.async_get_device(
-        identifiers={(DOMAIN, entry.entry_id, "old-def")}
-    )
+    assert get_connection_device(device_registry, entry.entry_id, "new-abc")
+    assert get_connection_device(device_registry, entry.entry_id, "old-def")

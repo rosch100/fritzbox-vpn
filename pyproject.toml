@@ -1,6 +1,7 @@
 [project]
 name = "fritzbox-vpn"
-version = "1.2.0"
+# No version here: manifest.json is the single source of truth for the
+# integration version; a copy here only drifts.
 description = "Home Assistant custom integration for Fritz!Box VPN"
 readme = "README.md"
 requires-python = ">=3.11"

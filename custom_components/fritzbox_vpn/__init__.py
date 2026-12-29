@@ -26,6 +26,7 @@ from .const import (
 from .coordinator import FritzBoxVPNCoordinator
 from .entity_registry import (
     get_orphaned_entity_entries,
+    is_connection_device,
     remove_orphaned_entities,
     remove_unexpected_entity_entries,
     repair_entity_id_suffixes,
@@ -147,13 +148,7 @@ def _cleanup_empty_connection_devices(hass: HomeAssistant, entry_id: str) -> int
     removed = 0
 
     for device in dr.async_entries_for_config_entry(device_registry, entry_id):
-        is_connection_device = any(
-            identifier[0] == DOMAIN
-            and identifier[1] == entry_id
-            and len(identifier) == 3
-            for identifier in device.identifiers
-        )
-        if not is_connection_device:
+        if not is_connection_device(device, entry_id):
             continue
         if er.async_entries_for_device(entity_registry, device.id):
             continue

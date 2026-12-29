@@ -23,6 +23,7 @@ from .const import (
     MODEL_WIREGUARD_VPN,
 )
 from .coordinator import FritzBoxVPNCoordinator
+from .entity_registry import connection_device_identifiers
 from .models import FritzboxVpnConfigEntry, RuntimePlatform, runtime_from_entry
 from .uid_identity import entity_unique_id
 
@@ -100,7 +101,7 @@ def vpn_device_info(
 ) -> DeviceInfo:
     """Device registry entry for one WireGuard VPN connection."""
     info = DeviceInfo(
-        identifiers={(DOMAIN, entry.entry_id, connection_uid)},
+        identifiers=connection_device_identifiers(entry.entry_id, connection_uid),
         name=connection_payload.get(API_KEY_NAME, DEFAULT_NAME_UNKNOWN),
         manufacturer=MANUFACTURER_AVM,
         model=MODEL_WIREGUARD_VPN,
