@@ -1,9 +1,11 @@
-"""Opt-in public Whois/RDAP provider lookup for VPN endpoints.
+"""Opt-in public Whois/RDAP endpoint-provider lookup for VPN endpoints.
 
 Only ever called when the user explicitly enabled the whois_lookup option
-(default off): a public RDAP service then learns the endpoint IP/host.
-This module never touches FritzBox polling success — callers isolate
-lookup failures per connection (see coordinator).
+(default off): the responsible regional RDAP server (selected via the IANA
+RDAP bootstrap; rdap.org itself rejects automated clients with HTTP 403)
+then learns the endpoint IP/host. This module never touches FritzBox
+polling success — callers isolate lookup failures per connection (see
+coordinator).
 """
 
 from __future__ import annotations
@@ -25,12 +27,19 @@ from .const import CONF_WHOIS_LOOKUP, DEFAULT_WHOIS_LOOKUP
 _LOGGER = logging.getLogger(__name__)
 
 API_KEY_PROVIDER_NAME = "provider_name"
-RDAP_IP_URL = "https://rdap.org/ip/{ip}"
+RDAP_BOOTSTRAP_URLS = {
+    4: "https://data.iana.org/rdap/ipv4.json",
+    6: "https://data.iana.org/rdap/ipv6.json",
+}
 RDAP_TIMEOUT_SECONDS = 5
+DNS_TIMEOUT_SECONDS = 3
 ENRICHMENT_TIMEOUT_SECONDS = 10
 RDAP_HTTP_OK = 200
 RDAP_HTTP_NOT_FOUND = 404
-_PROVIDER_ROLE_PREFERENCE = ("registrant", "administrative")
+_BootstrapServices = list[
+    tuple[tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...], str]
+]
+_BOOTSTRAP_SERVICES: dict[int, _BootstrapServices] = {}
 
 
 def resolve_whois_lookup(
@@ -91,29 +100,48 @@ def _vcard_fn(entity: dict[str, Any]) -> str | None:
     return None
 
 
-def parse_provider_name(payload: Any) -> str | None:
-    """Provider/network name from an RDAP IP response.
+def _entity_fn_for_role(entities: list[Any], role: str) -> str | None:
+    """First non-maintainer fn for an RDAP entity role, if present.
 
-    Preference: registrant fn, then administrative fn, then the top-level
-    network name. Malformed payloads yield None (never a guessed name).
+    RIPE registrant lists often start with a maintainer object whose fn
+    equals its own handle (e.g. "IPH-MNT"); that identifier is not a
+    provider name, so fn values equal to the entity handle are skipped.
+    """
+    for entity in entities:
+        if not isinstance(entity, dict):
+            continue
+        roles = entity.get("roles")
+        if not isinstance(roles, list) or role not in roles:
+            continue
+        fn = _vcard_fn(entity)
+        if fn is None:
+            continue
+        handle = entity.get("handle")
+        if isinstance(handle, str) and fn.casefold() == handle.strip().casefold():
+            continue
+        return fn
+    return None
+
+
+def parse_provider_name(payload: Any) -> str | None:
+    """Endpoint provider name from an RDAP IP response.
+
+    Preference: registrant organization name, then the top-level network
+    name, then the administrative contact name. Maintainer identifiers
+    (fn equal to the entity handle) are never returned. Malformed
+    payloads yield None (never a guessed name).
     """
     if not isinstance(payload, dict):
         return None
     entities = payload.get("entities")
-    if isinstance(entities, list):
-        for role in _PROVIDER_ROLE_PREFERENCE:
-            for entity in entities:
-                if not isinstance(entity, dict):
-                    continue
-                roles = entity.get("roles")
-                if isinstance(roles, list) and role in roles:
-                    fn = _vcard_fn(entity)
-                    if fn is not None:
-                        return fn
+    entity_list = entities if isinstance(entities, list) else []
+    fn = _entity_fn_for_role(entity_list, "registrant")
+    if fn is not None:
+        return fn
     name = payload.get("name")
     if isinstance(name, str) and name.strip():
         return name.strip()
-    return None
+    return _entity_fn_for_role(entity_list, "administrative")
 
 
 def _resolve_host_ips(host: str) -> list[str]:
@@ -144,7 +172,7 @@ async def async_resolve_global_ips(hass: HomeAssistant, host: str) -> list[str]:
 
     resolved = await asyncio.wait_for(
         hass.async_add_executor_job(_resolve_host_ips, host),
-        timeout=RDAP_TIMEOUT_SECONDS,
+        timeout=DNS_TIMEOUT_SECONDS,
     )
     result: list[str] = []
     for text in resolved:
@@ -157,15 +185,92 @@ async def async_resolve_global_ips(hass: HomeAssistant, host: str) -> list[str]:
     return result
 
 
-async def async_fetch_provider_name(session: ClientSession, ip: str) -> str | None:
-    """Provider name for one IP via public RDAP (https://rdap.org/ip/{ip}).
+def _parse_bootstrap_services(payload: Any) -> _BootstrapServices:
+    """Parse an IANA RDAP bootstrap file (services: prefixes + base URLs)."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("services"), list):
+        raise ValueError("Malformed RDAP bootstrap payload")
+    services: _BootstrapServices = []
+    for entry in payload["services"]:
+        if not (isinstance(entry, list) and len(entry) == 2):
+            continue
+        prefixes, urls = entry
+        if not isinstance(prefixes, list) or not isinstance(urls, list):
+            continue
+        networks = []
+        for prefix in prefixes:
+            if isinstance(prefix, str):
+                try:
+                    networks.append(ipaddress.ip_network(prefix, strict=False))
+                except ValueError:
+                    continue
+        base = next(
+            (u for u in urls if isinstance(u, str) and u.startswith("https://")),
+            None,
+        )
+        if base is None:
+            base = next((u for u in urls if isinstance(u, str) and u), None)
+        if networks and base:
+            services.append(
+                (tuple(networks), base if base.endswith("/") else base + "/")
+            )
+    return services
 
-    Definitive outcomes: HTTP 200 (parsed, may be None) and HTTP 404.
-    Transient statuses (429, 5xx, ...) raise RuntimeError, as do transport
-    errors, timeouts, and malformed JSON — callers must not cache those.
-    """
+
+async def _async_get_bootstrap_services(
+    session: ClientSession, version: int
+) -> _BootstrapServices:
+    """IANA bootstrap services for one IP version; cached after first success."""
+    cached = _BOOTSTRAP_SERVICES.get(version)
+    if cached is not None:
+        return cached
     timeout = ClientTimeout(total=RDAP_TIMEOUT_SECONDS)
-    async with session.get(RDAP_IP_URL.format(ip=ip), timeout=timeout) as response:
+    async with session.get(RDAP_BOOTSTRAP_URLS[version], timeout=timeout) as response:
+        if response.status != RDAP_HTTP_OK:
+            raise RuntimeError(
+                f"RDAP bootstrap lookup failed with HTTP {response.status}"
+            )
+        text = await response.text()
+    services = _parse_bootstrap_services(json.loads(text))
+    if not services:
+        raise ValueError("RDAP bootstrap returned no services")
+    _BOOTSTRAP_SERVICES[version] = services
+    return services
+
+
+def _rdap_base_url(
+    services: _BootstrapServices,
+    address: ipaddress.IPv4Address | ipaddress.IPv6Address,
+) -> str | None:
+    """RDAP base URL responsible for address, per the IANA bootstrap."""
+    for networks, base in services:
+        if any(
+            address.version == network.version and address in network
+            for network in networks
+        ):
+            return base
+    return None
+
+
+async def async_fetch_provider_name(session: ClientSession, ip: str) -> str | None:
+    """Endpoint provider name for one IP via its regional RDAP server.
+
+    The server is selected from the IANA RDAP bootstrap (cached after the
+    first successful fetch). Definitive outcomes: HTTP 200 (parsed, may be
+    None), HTTP 404, and IPs without a bootstrap service. Transient
+    statuses (429, 5xx, ...), bootstrap failures, transport errors,
+    timeouts, and malformed JSON raise — callers must not cache those.
+    """
+    try:
+        address = ipaddress.ip_address(ip)
+    except ValueError:
+        return None
+    services = await _async_get_bootstrap_services(session, address.version)
+    base = _rdap_base_url(services, address)
+    if base is None:
+        _LOGGER.debug("No RDAP server for %s in the IANA bootstrap", ip)
+        return None
+    timeout = ClientTimeout(total=RDAP_TIMEOUT_SECONDS)
+    async with session.get(f"{base}ip/{ip}", timeout=timeout) as response:
         if response.status == RDAP_HTTP_NOT_FOUND:
             _LOGGER.debug("RDAP lookup for %s returned HTTP 404 (no entry)", ip)
             return None

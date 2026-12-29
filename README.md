@@ -149,11 +149,11 @@ Entity IDs combine the slugified connection name (e.g. `office_vpn` for "Office 
    - Entity ID: `sensor.<device_name_slug>_endpoint`
    - Value: The configured endpoint (`wgEndpoint`), otherwise the remote IP (`remoteIp`), otherwise `unknown`
 
-5. Provider Sensor (only with the Whois/RDAP lookup enabled)
-   - Purpose: Shows the provider name for the endpoint IP from public RDAP data
+5. Endpoint Provider Sensor (only with the Whois/RDAP lookup enabled)
+   - Purpose: Shows the endpoint provider name for the endpoint IP from public RDAP data
    - Entity ID: `sensor.<device_name_slug>_provider`
-   - Value: The provider/network name, or `unknown` if no lookup result is available
-   - Privacy: This sensor exists only after you explicitly enable "Provider lookup via public Whois/RDAP" in the integration options (off by default). The resolved endpoint IP is then sent to rdap.org (and the responsible registry); hostnames are resolved via DNS first.
+   - Value: The endpoint provider/network name, or `unknown` if no lookup result is available
+   - Privacy: This sensor exists only after you explicitly enable "Look up endpoint provider via public Whois/RDAP" in the integration options (off by default). The resolved endpoint IP is then sent to the responsible regional RDAP server (selected via the IANA RDAP bootstrap); hostnames are resolved via DNS first.
 
 You can use these entities to:
 - Turn VPN connections on and off (switch)

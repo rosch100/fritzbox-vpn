@@ -265,13 +265,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: FritzboxVpnConfigEntry) 
             )
 
     device_registry = dr.async_get(hass)
+    box_info = coordinator.box_info
+    parent_extra: dict[str, str] = {}
+    if box_info.get("os_version"):
+        parent_extra["sw_version"] = box_info["os_version"]
     parent_device = device_registry.async_get_or_create(
         config_entry_id=entry.entry_id,
         identifiers={(DOMAIN, entry.entry_id)},
         name=NAME_FRITZBOX,
         manufacturer=MANUFACTURER_AVM,
-        model=MODEL_FRITZBOX,
+        model=box_info.get("model") or MODEL_FRITZBOX,
         configuration_url=f"https://{host}",
+        **parent_extra,
     )
     runtime.parent_device_id = parent_device.id
     _LOGGER.info(

@@ -21,6 +21,7 @@ from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -62,6 +63,7 @@ from .entity_registry import (
     remove_superseded_connection_generations,
 )
 from .fritzconnection_session import FritzConnectionVPNSession
+from .models import runtime_from_entry
 from .uid_identity import name_bijection_uid_remap
 from .whois import (
     API_KEY_PROVIDER_NAME,
@@ -151,6 +153,7 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
         # user explicitly enabled whois_lookup in the options.
         self._whois_lookup_enabled = resolve_whois_lookup(config, options)
         self._provider_cache: dict[str, str | None] = {}
+        self._box_info: dict[str, str] = {}
         self._consecutive_poll_failures = 0
         self._last_successful_poll: datetime | None = None
         self._availability_stale_logged = False
@@ -197,6 +200,11 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
     def whois_lookup_enabled(self) -> bool:
         """True only when the user explicitly enabled the RDAP lookup."""
         return self._whois_lookup_enabled
+
+    @property
+    def box_info(self) -> dict[str, str]:
+        """Fritz!Box model/OS version from the last poll (may be empty)."""
+        return dict(self._box_info)
 
     @property
     def consecutive_poll_failures(self) -> int:
@@ -269,6 +277,11 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
     ) -> str | None:
         """First provider name across the host's global IPs (may raise)."""
         ips = await async_resolve_global_ips(self.hass, host)
+        if not ips:
+            _LOGGER.debug(
+                "Endpoint provider lookup for host %s: no global IP to query",
+                host,
+            )
         for ip in ips:
             name = await async_fetch_provider_name(session, ip)
             if name:
@@ -354,6 +367,46 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
                 conn[API_KEY_PROVIDER_NAME] = provider
             else:
                 conn.pop(API_KEY_PROVIDER_NAME, None)
+
+    async def _async_refresh_box_info(self) -> None:
+        """Refresh cached Fritz!Box model/OS version; never fails the poll.
+
+        Device-info fields are omitted entirely when the box does not
+        report them (no placeholder values). The parent device is updated
+        in the registry whenever the values change after setup.
+        """
+        try:
+            raw = await self.fritz_session.async_get_box_info()
+        except Exception as err:  # isolation is the contract here
+            _LOGGER.debug("Box info unavailable (%s: %s)", type(err).__name__, err)
+            return
+        info: dict[str, str] = {}
+        if isinstance(raw, dict):
+            for key in ("model", "os_version"):
+                value = raw.get(key)
+                if isinstance(value, str) and value.strip():
+                    info[key] = value.strip()
+        if not info or info == self._box_info:
+            return
+        updates: dict[str, str] = {}
+        if "model" in info:
+            updates["model"] = info["model"]
+        if "os_version" in info:
+            updates["sw_version"] = info["os_version"]
+        entry = self.config_entry
+        runtime = runtime_from_entry(entry) if entry is not None else None
+        parent_device_id = runtime.parent_device_id if runtime else None
+        if parent_device_id and updates:
+            try:
+                dr.async_get(self.hass).async_update_device(parent_device_id, **updates)
+            except Exception as err:  # isolation is the contract here
+                _LOGGER.debug(
+                    "Parent device info update failed (%s: %s)",
+                    type(err).__name__,
+                    err,
+                )
+                return  # keep prior cache so the next poll retries
+        self._box_info = info
 
     def _is_auth_error(self, error: Exception) -> bool:
         """True if error message indicates credential/authentication failure."""
@@ -642,6 +695,7 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
                     )
 
             await self._async_enrich_provider_names(connections)
+            await self._async_refresh_box_info()
 
             current_uids = set(connections.keys())
             self._seed_registry_identity(connections)

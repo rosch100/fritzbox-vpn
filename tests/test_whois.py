@@ -5,6 +5,7 @@ import socket
 import time
 from collections.abc import Coroutine
 from copy import deepcopy
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -12,6 +13,10 @@ from aiohttp import ClientError
 from custom_components.fritzbox_vpn import whois
 from custom_components.fritzbox_vpn.const import CONF_WHOIS_LOOKUP
 from custom_components.fritzbox_vpn.coordinator import FritzBoxVPNCoordinator
+from custom_components.fritzbox_vpn.fritzconnection_session import (
+    FritzConnectionVPNSession,
+)
+from custom_components.fritzbox_vpn.models import FritzboxVpnRuntimeData
 from custom_components.fritzbox_vpn.whois import (
     async_fetch_provider_name,
     async_resolve_global_ips,
@@ -45,6 +50,25 @@ RDAP_REGISTRANT = {
     ],
 }
 
+RDAP_BOOTSTRAP_V4 = {
+    "services": [
+        [
+            ["1.0.0.0/8", "9.0.0.0/8"],
+            ["http://rdap.example.test/http/", "https://rdap.example.test/base/"],
+        ],
+        [["5.0.0.0/8"], ["https://rdap.example.test/other"]],
+    ]
+}
+RDAP_BOOTSTRAP_V6 = {
+    "services": [
+        [["2001:db8::/32"], ["https://rdap.example.test/v6/"]],
+    ]
+}
+
+
+def _reset_bootstrap_cache() -> None:
+    whois._BOOTSTRAP_SERVICES.clear()
+
 
 @pytest.mark.parametrize(
     ("endpoint", "expected"),
@@ -73,8 +97,8 @@ def test_parse_provider_name_registrant_wins() -> None:
     assert parse_provider_name(RDAP_REGISTRANT) == "Mullvad VPN AB"
 
 
-def test_parse_provider_name_administrative_and_network_fallback() -> None:
-    """Administrative fn is second choice, network name is last resort."""
+def test_parse_provider_name_network_beats_administrative() -> None:
+    """Network name is second choice; administrative contact is last."""
     administrative = {
         "name": "NET-EXAMPLE",
         "entities": [
@@ -84,11 +108,47 @@ def test_parse_provider_name_administrative_and_network_fallback() -> None:
             }
         ],
     }
-    assert parse_provider_name(administrative) == "Example Networks GmbH"
+    assert parse_provider_name(administrative) == "NET-EXAMPLE"
     assert parse_provider_name({"name": "NET-EXAMPLE"}) == "NET-EXAMPLE"
     assert parse_provider_name({"entities": "broken", "name": "NET-EXAMPLE"}) == (
         "NET-EXAMPLE"
     )
+    admin_only = {"entities": administrative["entities"]}
+    assert parse_provider_name(admin_only) == "Example Networks GmbH"
+
+
+def test_parse_provider_name_skips_maintainer_handles() -> None:
+    """RIPE maintainer objects (fn equal to handle) are never returned."""
+    maintainer = {
+        "handle": "IPH-MNT",
+        "roles": ["registrant"],
+        "vcardArray": ["vcard", [["fn", {}, "text", "IPH-MNT"]]],
+    }
+    payload = {
+        "name": "HEISE-NET",
+        "entities": [
+            maintainer,
+            {
+                "handle": "ORG-HGGC1-RIPE",
+                "roles": ["registrant"],
+                "vcardArray": [
+                    "vcard",
+                    [["fn", {}, "text", "Heise Gruppe GmbH & Co. KG"]],
+                ],
+            },
+            {
+                "handle": "AS20016-RIPE",
+                "roles": ["administrative"],
+                "vcardArray": ["vcard", [["fn", {}, "text", "Alfons Schraeder"]]],
+            },
+        ],
+    }
+    assert parse_provider_name(payload) == "Heise Gruppe GmbH & Co. KG"
+    assert (
+        parse_provider_name({"name": "HEISE-NET", "entities": [maintainer]})
+        == "HEISE-NET"
+    )
+    assert parse_provider_name({"entities": [maintainer]}) is None
 
 
 def test_parse_provider_name_malformed_returns_none() -> None:
@@ -126,27 +186,106 @@ def test_parse_provider_name_malformed_returns_none() -> None:
 
 @pytest.mark.asyncio
 async def test_fetch_provider_name_success() -> None:
-    """RDAP 200 JSON is parsed; request URL and timeout are fixed."""
-    session = QueuedAiohttpSession([json_response(RDAP_REGISTRANT)])
+    """Bootstrap selects the regional server; RDAP 200 JSON is parsed."""
+    _reset_bootstrap_cache()
+    session = QueuedAiohttpSession(
+        [json_response(RDAP_BOOTSTRAP_V4), json_response(RDAP_REGISTRANT)]
+    )
     assert await async_fetch_provider_name(session, "1.2.3.4") == "Mullvad VPN AB"
-    [(method, url, kwargs)] = session.requests
+    assert len(session.requests) == 2
+    assert session.requests[0][1] == "https://data.iana.org/rdap/ipv4.json"
+    method, url, kwargs = session.requests[1]
     assert method == "GET"
-    assert url == "https://rdap.org/ip/1.2.3.4"
+    assert url == "https://rdap.example.test/base/ip/1.2.3.4"
     assert kwargs["timeout"].total == 5
 
 
 @pytest.mark.asyncio
+async def test_fetch_provider_name_bootstrap_cached() -> None:
+    """The bootstrap file is fetched once per IP version, then cached."""
+    _reset_bootstrap_cache()
+    session = QueuedAiohttpSession(
+        [
+            json_response(RDAP_BOOTSTRAP_V4),
+            json_response(RDAP_REGISTRANT),
+            json_response(RDAP_REGISTRANT),
+        ]
+    )
+    assert await async_fetch_provider_name(session, "1.2.3.4") == "Mullvad VPN AB"
+    assert await async_fetch_provider_name(session, "9.9.9.9") == "Mullvad VPN AB"
+    assert [url for _, url, _ in session.requests] == [
+        "https://data.iana.org/rdap/ipv4.json",
+        "https://rdap.example.test/base/ip/1.2.3.4",
+        "https://rdap.example.test/base/ip/9.9.9.9",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_fetch_provider_name_ipv6_uses_ipv6_bootstrap() -> None:
+    """IPv6 addresses use the IPv6 bootstrap file and regional query."""
+    _reset_bootstrap_cache()
+    session = QueuedAiohttpSession(
+        [json_response(RDAP_BOOTSTRAP_V6), json_response(RDAP_REGISTRANT)]
+    )
+    assert await async_fetch_provider_name(session, "2001:db8::1") == "Mullvad VPN AB"
+    assert session.requests[0][1] == "https://data.iana.org/rdap/ipv6.json"
+    assert session.requests[1][1] == "https://rdap.example.test/v6/ip/2001:db8::1"
+
+
+@pytest.mark.asyncio
+async def test_fetch_provider_name_no_bootstrap_service_is_none() -> None:
+    """IPs without a bootstrap service are a definitive no-result."""
+    _reset_bootstrap_cache()
+    session = QueuedAiohttpSession([json_response(RDAP_BOOTSTRAP_V4)])
+    assert await async_fetch_provider_name(session, "2.2.2.2") is None
+    assert len(session.requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_fetch_provider_name_empty_bootstrap_not_cached() -> None:
+    """A bootstrap payload without services raises and is not cached."""
+    _reset_bootstrap_cache()
+    empty = QueuedAiohttpSession([json_response({"services": []})])
+    with pytest.raises(ValueError, match="no services"):
+        await async_fetch_provider_name(empty, "1.2.3.4")
+    session = QueuedAiohttpSession(
+        [json_response(RDAP_BOOTSTRAP_V4), json_response(RDAP_REGISTRANT)]
+    )
+    assert await async_fetch_provider_name(session, "1.2.3.4") == "Mullvad VPN AB"
+
+
+@pytest.mark.asyncio
+async def test_fetch_provider_name_bootstrap_failure_not_cached() -> None:
+    """Bootstrap HTTP errors raise and are retried on the next fetch."""
+    _reset_bootstrap_cache()
+    failing = QueuedAiohttpSession([MockAiohttpResponse(503, text="busy")])
+    with pytest.raises(RuntimeError, match="503"):
+        await async_fetch_provider_name(failing, "1.2.3.4")
+    session = QueuedAiohttpSession(
+        [json_response(RDAP_BOOTSTRAP_V4), json_response(RDAP_REGISTRANT)]
+    )
+    assert await async_fetch_provider_name(session, "1.2.3.4") == "Mullvad VPN AB"
+
+
+@pytest.mark.asyncio
 async def test_fetch_provider_name_http_error_is_definitive_none() -> None:
-    """HTTP non-200 (e.g. 404) returns None instead of raising."""
-    session = QueuedAiohttpSession([MockAiohttpResponse(404, text="not found")])
+    """HTTP 404 from the regional server returns None instead of raising."""
+    _reset_bootstrap_cache()
+    session = QueuedAiohttpSession(
+        [json_response(RDAP_BOOTSTRAP_V4), MockAiohttpResponse(404, text="not found")]
+    )
     assert await async_fetch_provider_name(session, "1.2.3.4") is None
+    assert session.requests[1][1] == "https://rdap.example.test/base/ip/1.2.3.4"
 
 
 @pytest.mark.asyncio
 async def test_fetch_provider_name_transient_status_raises() -> None:
     """429/5xx are transient: they raise so callers do not cache them."""
     for status in (429, 503):
-        session = QueuedAiohttpSession([MockAiohttpResponse(status, text="busy")])
+        _reset_bootstrap_cache()
+        session = QueuedAiohttpSession(
+            [json_response(RDAP_BOOTSTRAP_V4), MockAiohttpResponse(status, text="busy")]
+        )
         with pytest.raises(RuntimeError, match=str(status)):
             await async_fetch_provider_name(session, "1.2.3.4")
 
@@ -154,16 +293,19 @@ async def test_fetch_provider_name_transient_status_raises() -> None:
 @pytest.mark.asyncio
 async def test_fetch_provider_name_transport_errors_propagate() -> None:
     """Malformed JSON and client errors propagate (not cached by caller)."""
+    _reset_bootstrap_cache()
     bad_json = QueuedAiohttpSession(
         [
+            json_response(RDAP_BOOTSTRAP_V4),
             MockAiohttpResponse(
                 200, text="{broken", headers={"Content-Type": "application/json"}
-            )
+            ),
         ]
     )
     with pytest.raises(ValueError, match="Expecting"):
         await async_fetch_provider_name(bad_json, "1.2.3.4")
 
+    _reset_bootstrap_cache()
     failing = QueuedAiohttpSession([ClientError("connection reset")])
     with pytest.raises(ClientError):
         await async_fetch_provider_name(failing, "1.2.3.4")
@@ -238,7 +380,7 @@ async def test_resolve_global_ips_dns_timeout_propagates(hass: HomeAssistant) ->
         return asyncio.sleep(0.3)
 
     with (
-        patch.object(whois, "RDAP_TIMEOUT_SECONDS", 0.01),
+        patch.object(whois, "DNS_TIMEOUT_SECONDS", 0.01),
         patch.object(hass, "async_add_executor_job", side_effect=slow_job),
     ):
         with pytest.raises(TimeoutError):
@@ -637,3 +779,104 @@ def test_get_vpn_provider_unknown_connection(hass: HomeAssistant) -> None:
     """Provider lookup for unknown/absent connections is None."""
     coordinator = _make_coordinator(hass, None, CONN_WITH_IP_ENDPOINT)
     assert coordinator.get_vpn_provider("missing") is None
+
+
+def test_box_info_sync_reads_client_attributes() -> None:
+    """Wrapper reads model/OS version from the initialized client only."""
+    session = FritzConnectionVPNSession(MagicMock(), "fritz.box", "user", "secret")
+    assert session._get_box_info_sync() == {}
+    session._fc = SimpleNamespace(modelname=" FRITZ!Box 7590 ", system_version="7.57")
+    assert session._get_box_info_sync() == {
+        "model": "FRITZ!Box 7590",
+        "os_version": "7.57",
+    }
+    session._fc = SimpleNamespace(modelname="", system_version="  ")
+    assert session._get_box_info_sync() == {}
+
+
+@pytest.mark.asyncio
+async def test_box_info_cached_and_failure_isolated(hass: HomeAssistant) -> None:
+    """Box info is cached from polls; failures keep the last known values."""
+    coordinator = _make_coordinator(hass, None, CONN_WITH_IP_ENDPOINT)
+    coordinator.fritz_session.async_get_box_info = AsyncMock(
+        return_value={"model": "FRITZ!Box 7590", "os_version": "7.57"}
+    )
+    data = await coordinator._async_update_data()
+    assert data["c1"]["name"] == "Office VPN"
+    assert coordinator.box_info == {"model": "FRITZ!Box 7590", "os_version": "7.57"}
+
+    coordinator.fritz_session.async_get_box_info = AsyncMock(
+        side_effect=RuntimeError("boom")
+    )
+    data = await coordinator._async_update_data()
+    assert data["c1"]["name"] == "Office VPN"
+    assert coordinator.box_info == {"model": "FRITZ!Box 7590", "os_version": "7.57"}
+
+
+@pytest.mark.asyncio
+async def test_box_info_updates_parent_device_on_change(
+    hass: HomeAssistant,
+) -> None:
+    """Changed model/OS version updates the parent device exactly once."""
+    entry = MockConfigEntry(
+        domain="fritzbox_vpn",
+        data={"host": MOCK_HOST, "username": MOCK_USERNAME, "password": MOCK_PASSWORD},
+    )
+    coordinator = FritzBoxVPNCoordinator(
+        hass, entry.data, None, entry.entry_id, config_entry=entry
+    )
+    entry.runtime_data = FritzboxVpnRuntimeData(
+        coordinator=coordinator, parent_device_id="parent1"
+    )
+    coordinator.fritz_session.async_get_vpn_connections = AsyncMock(
+        return_value=deepcopy(CONN_WITH_IP_ENDPOINT)
+    )
+    coordinator.fritz_session.async_get_box_info = AsyncMock(
+        return_value={"model": "FRITZ!Box 7590", "os_version": "7.57"}
+    )
+    registry = MagicMock()
+    with patch(
+        "custom_components.fritzbox_vpn.coordinator.dr.async_get",
+        return_value=registry,
+    ):
+        await coordinator._async_update_data()
+        await coordinator._async_update_data()
+    registry.async_update_device.assert_called_once_with(
+        "parent1", model="FRITZ!Box 7590", sw_version="7.57"
+    )
+
+
+@pytest.mark.asyncio
+async def test_box_info_registry_failure_isolated_and_retried(
+    hass: HomeAssistant,
+) -> None:
+    """A failing device-registry update never breaks the poll and retries."""
+    entry = MockConfigEntry(
+        domain="fritzbox_vpn",
+        data={"host": MOCK_HOST, "username": MOCK_USERNAME, "password": MOCK_PASSWORD},
+    )
+    coordinator = FritzBoxVPNCoordinator(
+        hass, entry.data, None, entry.entry_id, config_entry=entry
+    )
+    entry.runtime_data = FritzboxVpnRuntimeData(
+        coordinator=coordinator, parent_device_id="parent1"
+    )
+    coordinator.fritz_session.async_get_vpn_connections = AsyncMock(
+        return_value=deepcopy(CONN_WITH_IP_ENDPOINT)
+    )
+    coordinator.fritz_session.async_get_box_info = AsyncMock(
+        return_value={"model": "FRITZ!Box 7590", "os_version": "7.57"}
+    )
+    registry = MagicMock()
+    registry.async_update_device.side_effect = KeyError("parent1")
+    with patch(
+        "custom_components.fritzbox_vpn.coordinator.dr.async_get",
+        return_value=registry,
+    ):
+        data = await coordinator._async_update_data()
+        assert data["c1"]["name"] == "Office VPN"
+        assert coordinator.box_info == {}
+        registry.async_update_device.side_effect = None
+        await coordinator._async_update_data()
+    assert coordinator.box_info == {"model": "FRITZ!Box 7590", "os_version": "7.57"}
+    assert registry.async_update_device.call_count == 2

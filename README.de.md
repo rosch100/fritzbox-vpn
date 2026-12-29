@@ -149,11 +149,11 @@ Die Entitäts-ID setzt sich aus dem kleingeschriebenen, bindestrichfreien Verbin
    - Entitäts-ID: `sensor.<device_name_slug>_endpoint`
    - Wert: Der konfigurierte Endpunkt (`wgEndpoint`), sonst die entfernte IP-Adresse (`remoteIp`), sonst `unknown`
 
-5. Anbieter-Sensor (nur bei aktivierter Whois/RDAP-Abfrage)
-   - Zweck: Zeigt den Anbieternamen zur Endpunkt-IP aus öffentlichen RDAP-Daten
+5. Endpunkt-Anbieter-Sensor (nur bei aktivierter Whois/RDAP-Abfrage)
+   - Zweck: Zeigt den Namen des Endpunkt-Anbieters für die Endpunkt-IP aus öffentlichen RDAP-Daten
    - Entitäts-ID: `sensor.<device_name_slug>_provider`
-   - Wert: Der Anbieter-/Netzname oder `unknown`, wenn kein Abfrageergebnis vorliegt
-   - Datenschutz: Dieser Sensor existiert nur, wenn du „Anbieter über öffentliches Whois/RDAP suchen“ in den Integrationsoptionen ausdrücklich aktivierst (standardmäßig deaktiviert). Die aufgelöste Endpunkt-IP wird dann an rdap.org (und das zuständige Register) gesendet; Hostnamen werden vorher per DNS aufgelöst.
+   - Wert: Der Name des Endpunkt-Anbieters bzw. Netzname oder `unknown`, wenn kein Abfrageergebnis vorliegt
+   - Datenschutz: Dieser Sensor existiert nur, wenn du „Endpunkt-Anbieter über öffentliches Whois/RDAP suchen“ in den Integrationsoptionen ausdrücklich aktivierst (standardmäßig deaktiviert). Die aufgelöste Endpunkt-IP wird dann an den zuständigen regionalen RDAP-Server (Auswahl über die IANA-RDAP-Bootstrapdatei) gesendet; Hostnamen werden vorher per DNS aufgelöst.
 
 Du kannst diese Entitäten verwenden, um:
 - VPN-Verbindungen ein- und auszuschalten (switch)

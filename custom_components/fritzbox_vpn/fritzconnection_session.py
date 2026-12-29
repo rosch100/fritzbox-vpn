@@ -27,6 +27,7 @@ class FritzConnectionVPNSession:
     The integration expects these methods:
     - async_get_vpn_connections() -> dict[connection_uid, connection_payload]
     - async_toggle_vpn(connection_uid, enable) -> bool
+    - async_get_box_info() -> dict with "model"/"os_version" (may be empty)
     - invalidate_session()
     - async_close()
     """
@@ -232,6 +233,29 @@ class FritzConnectionVPNSession:
             fail_message="failed to get login page",
             auth_as_value_error=True,
         )
+
+    def _get_box_info_sync(self) -> dict[str, str]:
+        """Model name and FRITZ!OS version from the loaded device description.
+
+        Reads only in-memory attributes of the already-initialized client;
+        no network call and no client bootstrap (mirrors async_close).
+        """
+        if self._fc is None:
+            return {}
+        info: dict[str, str] = {}
+        model = str(getattr(self._fc, "modelname", "") or "").strip()
+        if model:
+            info["model"] = model
+        os_version = str(getattr(self._fc, "system_version", "") or "").strip()
+        if os_version:
+            info["os_version"] = os_version
+        return info
+
+    async def async_get_box_info(self) -> dict[str, str]:
+        """Box model/OS version if a fritzconnection client is initialized."""
+        if self._fc is None:
+            return {}
+        return await self._hass.async_add_executor_job(self._get_box_info_sync)
 
     async def async_toggle_vpn(self, connection_uid: str, enable: bool) -> bool:
         """Toggle VPN on/off with HTTPS->HTTP fallback and auth propagation."""

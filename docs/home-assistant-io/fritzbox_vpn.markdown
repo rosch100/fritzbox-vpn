@@ -95,7 +95,7 @@ For each WireGuard VPN connection on the router, the integration creates:
 | **{% term "Binary sensor" %}** | Connectivity (`connected`) |
 | **{% term Sensor %}** | Textual status (`connected`, `enabled`, `disabled`, `unknown`) |
 | **{% term Sensor %}** | Configured endpoint (`wgEndpoint`, otherwise remote IP; `unknown` if neither is reported) |
-| **{% term Sensor %}** (only with the Whois/RDAP lookup enabled) | Provider name for the endpoint IP from public RDAP data (resolved IP sent to rdap.org; hostnames via DNS first) |
+| **{% term Sensor %}** (only with the Whois/RDAP lookup enabled) | Endpoint provider name for the endpoint IP from public RDAP data (resolved IP sent to the responsible regional RDAP server; hostnames via DNS first) |
 | **{% term Sensor %}** (disabled by default) | Connection UID and internal VPN UID (diagnostic) |
 | **{% term Diagnostics %}** | Redacted config and VPN connection summary |
 

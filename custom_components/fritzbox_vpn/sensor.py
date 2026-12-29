@@ -42,8 +42,8 @@ async def async_setup_entry(
             FritzBoxVPNUIDSensor(coordinator, entry, uid, conn),
             FritzBoxVPNVPNUIDSensor(coordinator, entry, uid, conn),
         ]
-        # Opt-in only: the provider sensor exists only when the user
-        # explicitly enabled whois_lookup (strict bool, see coordinator).
+        # Opt-in only: the endpoint provider sensor exists only when the
+        # user explicitly enabled whois_lookup (strict bool, see coordinator).
         if coordinator.whois_lookup_enabled is True:
             sensors.append(FritzBoxVPNProviderSensor(coordinator, entry, uid, conn))
         return sensors
@@ -198,5 +198,5 @@ class FritzBoxVPNProviderSensor(FritzBoxVPNEntity, SensorEntity):
 
     @property
     def native_value(self) -> str | None:
-        """Provider name from the coordinator lookup, else unknown."""
+        """Endpoint provider name from the coordinator lookup, else unknown."""
         return self.coordinator.get_vpn_provider(self._connection_uid)
