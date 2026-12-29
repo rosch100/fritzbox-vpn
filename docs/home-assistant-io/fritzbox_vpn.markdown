@@ -1,6 +1,6 @@
 ---
 title: Fritz!Box VPN
-description: Control WireGuard VPN connections on AVM FRITZ!Box routers from Home Assistant.
+description: Control WireGuard and supported IPSec user VPN connections on AVM FRITZ!Box routers from Home Assistant.
 ha_category:
   - Binary sensor
   - Sensor
@@ -26,7 +26,7 @@ related:
     title: Enabling or disabling entities
 ---
 
-The **Fritz!Box VPN** {% term integration %} controls **WireGuard VPN** connections configured on an [AVM FRITZ!Box](https://en.fritz.com/products/fritzbox/) router. Each VPN connection appears as its own device with a switch, status sensors, and a connectivity binary sensor.
+The **Fritz!Box VPN** {% term integration %} controls **WireGuard VPN** connections and, where the FRITZ!OS VPN REST API exposes them, **IPSec user VPN** connections configured on an [AVM FRITZ!Box](https://en.fritz.com/products/fritzbox/) router. Each VPN connection appears as its own device with a switch, status sensors, and a connectivity binary sensor.
 
 {% important %}
 **TR-064** (_Permit access for apps_) must be enabled on the FRITZ!Box under **Home Network** > **Network** > **Network settings** > **Access Settings in the Home Network**. Without TR-064, login to the web UI API fails.
@@ -41,7 +41,7 @@ The **Fritz!Box VPN** {% term integration %} controls **WireGuard VPN** connecti
 
 ## Known limitations
 
-- **WireGuard only** — IPsec or OpenVPN connections configured on the FRITZ!Box are not exposed by the API used here
+- **IPSec user connections only, via the REST API** — IPSec user connections are exposed only where FRITZ!OS provides the VPN REST API. Site-to-site IPSec and OpenVPN connections are not exposed. On older firmware without that endpoint, only WireGuard listing falls back to the legacy API, and switching connections on or off is unavailable
 - One config entry per FRITZ!Box router (unique by device UUID or host)
 
 ## Prerequisites

@@ -3,6 +3,7 @@
 from custom_components.fritzbox_vpn.coordinator import _resolve_update_interval_seconds
 from fritzboxvpn import FritzBoxVPNSession
 from fritzboxvpn.const import (
+    API_KEY_ACCESS_TYPE,
     API_KEY_ACTIVE,
     API_KEY_CONNECTED,
     API_KEY_NAME,
@@ -62,6 +63,7 @@ def test_rest_listing_includes_ipsec_user_only_when_requested() -> None:
                 "name": "Phone",
                 "activated": "1",
                 "access_type": "2",
+                "state": "ready",
             },
             {"UID": "other", "name": "Other", "activated": "1", "access_type": "9"},
         ]
@@ -69,7 +71,10 @@ def test_rest_listing_includes_ipsec_user_only_when_requested() -> None:
     assert extract_wireguard_connections_from_rest(payload) == []
     rows = extract_wireguard_connections_from_rest(payload, include_ipsec=True)
     assert set(normalize_box_connections(rows)) == {"ipsec-user"}
-    assert normalize_box_connections(rows)["ipsec-user"][API_KEY_ACTIVE] is True
+    ipsec_user = normalize_box_connections(rows)["ipsec-user"]
+    assert ipsec_user[API_KEY_ACTIVE] is True
+    assert ipsec_user[API_KEY_CONNECTED] is True
+    assert ipsec_user[API_KEY_ACCESS_TYPE] == "2"
 
 
 def test_rest_not_active_overrides_stale_connected_since() -> None:

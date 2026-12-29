@@ -221,7 +221,7 @@ def _connection_connected_from_rest(conn: dict[str, Any]) -> bool:
         return False
 
 
-def _rest_wireguard_entry(
+def _rest_connection_entry(
     conn: dict[str, Any], *, include_ipsec: bool = False
 ) -> dict[str, Any] | None:
     """Map one REST connection to the shared boxConnections entry shape."""
@@ -238,6 +238,7 @@ def _rest_wireguard_entry(
     return {
         API_KEY_UID: uid,
         API_KEY_NAME: conn.get(API_KEY_NAME),
+        API_KEY_ACCESS_TYPE: conn.get(API_KEY_ACCESS_TYPE),
         API_KEY_ACTIVATED: activated,
         API_KEY_ACTIVE: conn.get(API_KEY_ACTIVE, activated),
         API_KEY_CONNECTED: _connection_connected_from_rest(conn),
@@ -251,8 +252,11 @@ def extract_wireguard_connections_from_rest(
 ) -> list[dict[str, Any]] | None:
     """Extract WireGuard connections from GET /api/v0/generic/vpn JSON.
 
+    With ``include_ipsec``, IPSec user connections are included as well; the
+    historical function name is kept for API compatibility.
+
     Returns None when the REST listing contract is absent. An empty list means
-    the endpoint answered with zero WireGuard connections.
+    the endpoint answered with zero matching connections.
     """
     if not isinstance(data, dict):
         return None
@@ -273,7 +277,7 @@ def extract_wireguard_connections_from_rest(
     for conn in raw_connections:
         if not isinstance(conn, dict):
             continue
-        entry = _rest_wireguard_entry(conn, include_ipsec=include_ipsec)
+        entry = _rest_connection_entry(conn, include_ipsec=include_ipsec)
         if entry is not None:
             result.append(entry)
     return result

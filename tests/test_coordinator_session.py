@@ -297,6 +297,38 @@ async def test_ipsec_rest_listing_and_toggle() -> None:
 
 
 @pytest.mark.asyncio
+async def test_wireguard_toggle_keeps_int_body_in_ipsec_mode() -> None:
+    """WireGuard switching keeps the proven integer body even with IPSec on."""
+    enabled = {
+        "connection": [
+            {"UID": "office", "name": "Office", "access_type": "4", "activated": "1"}
+        ]
+    }
+    disabled = {
+        "connection": [
+            {"UID": "office", "name": "Office", "access_type": "4", "activated": "0"}
+        ]
+    }
+    http = QueuedAiohttpSession(
+        [
+            *_login_sequence(),
+            json_response(enabled),
+            MockAiohttpResponse(200, text="ok"),
+            json_response(disabled),
+        ]
+    )
+    fb = FritzBoxVPNSession(
+        http, MOCK_HOST, MOCK_USERNAME, MOCK_PASSWORD, include_ipsec=True
+    )
+    with patch("fritzboxvpn.session.asyncio.sleep", new=AsyncMock()):
+        assert await fb.async_toggle_vpn("office", False) is True
+    puts = [(url, kwargs) for method, url, kwargs in http.requests if method == "PUT"]
+    assert len(puts) == 1
+    assert puts[0][1]["json"] == {"activated": 0}
+    assert type(puts[0][1]["json"]["activated"]) is int
+
+
+@pytest.mark.asyncio
 async def test_ipsec_mode_falls_back_to_wireguard_on_older_firmware() -> None:
     """Legacy firmware without the REST endpoint retains WireGuard support."""
     http = QueuedAiohttpSession(

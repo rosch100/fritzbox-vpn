@@ -18,7 +18,9 @@ from aiohttp import (
 )
 
 from .const import (
+    ACCESS_TYPE_IPSEC_USER,
     API_DATA,
+    API_KEY_ACCESS_TYPE,
     API_KEY_ACTIVATED,
     API_KEY_ACTIVE,
     API_KEY_NAME,
@@ -455,7 +457,7 @@ class FritzBoxVPNSession:
         raise ConnectionError(ERROR_MSG_VPN_PAYLOAD_MISSING)
 
     async def async_get_vpn_connections(self) -> dict[str, Any]:
-        """WireGuard VPN connections; cached session, retry once on SID expiry."""
+        """VPN connections (IPSec user included when requested); SID-expiry retry."""
         try:
             return await self._fetch_vpn_connections_once()
         except ValueError as err:
@@ -498,9 +500,15 @@ class FritzBoxVPNSession:
         session, sid = await self.async_get_session()
         api_url = f"{self._base_url()}{API_VPN_CONNECTION.format(uid=vpn_uid)}"
         headers = self._rest_headers(sid, mutation=True)
+        # IPSec user connections expect the REST string form; WireGuard keeps
+        # the proven integer form. Entries from the legacy listing carry no
+        # access_type and therefore use the integer form as before.
+        is_ipsec_user = (
+            str(conn.get(API_KEY_ACCESS_TYPE, "")).strip() == ACCESS_TYPE_IPSEC_USER
+        )
         request_body = {
             API_KEY_ACTIVATED: ("1" if enable else "0")
-            if self.include_ipsec
+            if is_ipsec_user
             else (1 if enable else 0)
         }
 

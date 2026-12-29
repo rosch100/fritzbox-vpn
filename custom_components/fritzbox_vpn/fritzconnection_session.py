@@ -200,10 +200,12 @@ class FritzConnectionVPNSession:
         """Run call; on HTTPS connect error retry once over HTTP."""
         try:
             if self._include_ipsec:
-                # Home Assistant's aiohttp session must be obtained in the loop.
+                # The library session must be created in the event loop (HA
+                # aiohttp session). Its login already handles HTTPS->HTTP
+                # fallback internally, so library errors propagate directly.
                 self._ensure_client()
-            else:
-                await self._hass.async_add_executor_job(self._ensure_client)
+                return await fallback_primary()
+            await self._hass.async_add_executor_job(self._ensure_client)
             if self._mode == "fritzboxvpn":
                 return await fallback_primary()
             return await self._hass.async_add_executor_job(sync_call)
