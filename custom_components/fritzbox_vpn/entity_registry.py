@@ -6,6 +6,7 @@ import logging
 import re
 from typing import Any
 
+from fritzboxvpn import API_KEY_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -158,32 +159,34 @@ def is_connection_device(device: dr.DeviceEntry, entry_id: str) -> bool:
     return _connection_uid_on_device(device, entry_id) is not None
 
 
-def connection_names_from_devices(hass: HomeAssistant, entry_id: str) -> dict[str, str]:
-    """Connection UID → raw box connection name for this config entry.
-
-    Our protocol decoration (``name (IPSec)``) is stripped only when
-    the device model proves we added it (see ``connection_keys_from_devices``).
-    """
-    return {
-        uid: name
-        for uid, (name, _protocol) in connection_keys_from_devices(
-            hass, entry_id
-        ).items()
-    }
+def connection_live_names(connections: dict[str, Any]) -> set[str]:
+    """Raw connection names present in the current poll payloads."""
+    names: set[str] = set()
+    for payload in connections.values():
+        if isinstance(payload, dict):
+            name = payload.get(API_KEY_NAME)
+            if name:
+                names.add(str(name).strip())
+    return names
 
 
 def connection_keys_from_devices(
-    hass: HomeAssistant, entry_id: str
+    hass: HomeAssistant, entry_id: str, live_names: set[str] | None = None
 ) -> dict[str, tuple[str, str | None]]:
     """Connection UID → (raw name, protocol) identity for this entry.
 
     The protocol (from our device model, else None) keeps same-name
     WireGuard/IPSec devices distinct for generation cleanup.
+    ``live_names`` (current poll names) disambiguates genuine names
+    ending in a protocol suffix from our own decoration; see
+    ``undecorated_device_name``.
     """
     device_registry = dr.async_get(hass)
     keys: dict[str, tuple[str, str | None]] = {}
     for device in dr.async_entries_for_config_entry(device_registry, entry_id):
-        device_name = undecorated_device_name((device.name or "").strip(), device.model)
+        device_name = undecorated_device_name(
+            (device.name or "").strip(), device.model, live_names
+        )
         uid = _connection_uid_on_device(device, entry_id)
         if not device_name or uid is None:
             continue
@@ -204,27 +207,34 @@ def _uids_by_name(
 def superseded_connection_uids(
     keys: dict[str, tuple[str, str | None]], connections: dict[str, Any]
 ) -> set[str]:
-    """Older UIDs superseded by a live UID with the same raw name.
+    """Older UIDs superseded by exactly one compatible live UID.
 
-    A UID is superseded when a live UID shares its raw name and their
-    protocols are compatible (equal, or either unknown). A known
-    protocol that differs from every live UID's known protocol marks
-    a distinct connection (e.g. IPSec vs WireGuard) and is never
-    retired by a poll that only lists the other protocol. Unknown
-    protocol (pre-labelling devices) counts as compatible, matching
-    the historical generation-collapse behaviour.
+    A UID is superseded when exactly one live UID shares its raw name
+    with a compatible protocol (equal, or either unknown): that live
+    UID is then unambiguously its successor generation. With two or
+    more compatible live candidates the match is ambiguous (e.g. a
+    partial poll) and nothing is retired. A known protocol that
+    differs from every live UID's known protocol marks a distinct
+    connection (e.g. IPSec vs WireGuard) and is never retired by a
+    poll that only lists the other protocol. Unknown protocol
+    (pre-labelling devices) counts as compatible, matching the
+    historical generation-collapse behaviour.
     """
     superseded: set[str] = set()
     for uids in _uids_by_name(keys).values():
-        live_protocols = [keys[uid][1] for uid in uids if uid in connections]
+        live_uids = [uid for uid in uids if uid in connections]
         for uid in uids:
             if uid in connections:
                 continue
             protocol = keys[uid][1]
-            if any(
-                protocol is None or live_protocol is None or protocol == live_protocol
-                for live_protocol in live_protocols
-            ):
+            compatible = [
+                live_uid
+                for live_uid in live_uids
+                if protocol is None
+                or keys[live_uid][1] is None
+                or protocol == keys[live_uid][1]
+            ]
+            if len(compatible) == 1:
                 superseded.add(uid)
     return superseded
 
@@ -240,7 +250,10 @@ def remove_superseded_connection_generations(
     from the current poll stay for the debounced orphan path.
     """
     superseded = superseded_connection_uids(
-        connection_keys_from_devices(hass, entry_id), connections
+        connection_keys_from_devices(
+            hass, entry_id, live_names=connection_live_names(connections)
+        ),
+        connections,
     )
     if not superseded:
         return set()

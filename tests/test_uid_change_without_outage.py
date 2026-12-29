@@ -20,7 +20,7 @@ from custom_components.fritzbox_vpn.entity import (
     vpn_unique_id,
 )
 from custom_components.fritzbox_vpn.entity_registry import (
-    connection_names_from_devices,
+    connection_keys_from_devices,
     get_connection_device,
     superseded_connection_uids,
 )
@@ -259,6 +259,96 @@ async def test_same_name_on_two_live_uids_is_not_collapsed(
 
 
 @pytest.mark.asyncio
+async def test_uid_remap_refuses_cross_protocol_same_name(
+    hass: HomeAssistant,
+) -> None:
+    """An IPSec device must not remap onto a same-name WireGuard connection."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"host": "192.168.178.1", "username": "u", "password": "p"},
+    )
+    entry.add_to_hass(hass)
+    entry.mock_state(hass, ConfigEntryState.LOADED)
+    coordinator = FritzBoxVPNCoordinator(hass, entry.data, None, entry.entry_id)
+    entry.runtime_data = FritzboxVpnRuntimeData(coordinator=coordinator)
+
+    old_uid = "ipsec-old"
+    new_uid = "wg-new"
+    registry = er.async_get(hass)
+    registry.async_get_or_create(
+        "switch",
+        DOMAIN,
+        vpn_unique_id(old_uid, UNIQUE_ID_SUFFIX_SWITCH),
+        config_entry=entry,
+    )
+    dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, entry.entry_id, old_uid)},
+        name="Office (IPSec)",
+        model=MODEL_IPSEC_VPN,
+    )
+
+    def _ipsec_payload(uid: str) -> dict:
+        return {
+            "uid": uid,
+            "name": "Office",
+            "access_type": "2",
+            "active": True,
+            "connected": False,
+        }
+
+    def _wg_payload(uid: str) -> dict:
+        return {
+            "uid": uid,
+            "name": "Office",
+            "access_type": "4",
+            "active": True,
+            "connected": False,
+        }
+
+    coordinator.fritz_session.async_get_vpn_connections = AsyncMock(
+        return_value={old_uid: _ipsec_payload(old_uid)}
+    )
+    coordinator.async_set_updated_data(await coordinator._async_update_data())
+
+    add_calls: list[list] = []
+
+    def _async_add_entities(entities, **kwargs):
+        add_calls.append(list(entities))
+
+    def _create_entities(coord, uids):
+        entities = []
+        for uid in uids:
+            entity = MagicMock()
+            entity.unique_id = vpn_unique_id(uid, UNIQUE_ID_SUFFIX_SWITCH)
+            entity._connection_uid = uid
+            entities.append(entity)
+        return entities
+
+    await setup_vpn_platform(
+        entry,
+        _async_add_entities,
+        platform="switch",
+        create_entities=_create_entities,
+    )
+
+    coordinator.fritz_session.async_get_vpn_connections = AsyncMock(
+        return_value={new_uid: _wg_payload(new_uid)}
+    )
+    coordinator.async_set_updated_data(await coordinator._async_update_data())
+    await hass.async_block_till_done()
+
+    unique_ids = {
+        item.unique_id
+        for item in er.async_entries_for_config_entry(registry, entry.entry_id)
+    }
+    # No silent merge: the IPSec entity set stays on the old UID and no
+    # remap alias is created; the WireGuard connection stands alone.
+    assert vpn_unique_id(old_uid, UNIQUE_ID_SUFFIX_SWITCH) in unique_ids
+    assert coordinator.resolve_connection_uid(old_uid) == old_uid
+
+
+@pytest.mark.asyncio
 async def test_legacy_only_device_merges_on_platform_setup(
     hass: HomeAssistant,
 ) -> None:
@@ -353,6 +443,29 @@ def test_undecorated_device_name_requires_our_model() -> None:
     assert protocol_for_device_model("FRITZ!Box 7590") is None
 
 
+def test_undecorated_device_name_uses_live_names() -> None:
+    """Live poll names decide whether a suffix is ours or genuine."""
+    wg = MODEL_WIREGUARD_VPN
+    # Genuine historical name is live → keep it.
+    assert (
+        undecorated_device_name("Office (WireGuard)", wg, {"Office (WireGuard)"})
+        == "Office (WireGuard)"
+    )
+    # Only the stripped name is live → the suffix was our decoration.
+    assert undecorated_device_name("Office (WireGuard)", wg, {"Office"}) == "Office"
+    # Ambiguous (both live) → keep the full name (safe default).
+    assert (
+        undecorated_device_name(
+            "Office (WireGuard)", wg, {"Office", "Office (WireGuard)"}
+        )
+        == "Office (WireGuard)"
+    )
+    # Neither live → keep the full name; identity logic must not guess.
+    assert undecorated_device_name("Office (WireGuard)", wg, {"Other"}) == (
+        "Office (WireGuard)"
+    )
+
+
 def test_superseded_uids_keep_other_protocol_same_name() -> None:
     """A poll with both protocols live only retires the older WireGuard UID."""
     keys = {
@@ -369,6 +482,21 @@ def test_superseded_uids_keep_other_protocol_same_name() -> None:
     # WireGuard-only poll (legacy fallback): the IPSec device must survive.
     wg_only = {"wg-live": _payload("wg-live", "Office")}
     assert superseded_connection_uids(keys, wg_only) == {"wg-old"}
+
+
+def test_superseded_uids_require_unique_live_candidate() -> None:
+    """Two compatible live UIDs make the match ambiguous: retire nothing."""
+    keys = {
+        "a": ("Office", "WireGuard"),
+        "b": ("Office", "WireGuard"),
+        "c": ("Office", "WireGuard"),
+    }
+    # Partial poll with a and b live: c must survive (no unique successor).
+    partial = {"a": _payload("a", "Office"), "b": _payload("b", "Office")}
+    assert superseded_connection_uids(keys, partial) == set()
+    # Single live successor: the other generations collapse onto it.
+    single = {"a": _payload("a", "Office")}
+    assert superseded_connection_uids(keys, single) == {"b", "c"}
 
 
 @pytest.mark.asyncio
@@ -394,8 +522,22 @@ async def test_connection_names_from_devices_decoration_proof(
         name="Office (IPSec)",
         model="FRITZ!Box 7590",
     )
+    device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, entry.entry_id, "uid-historical")},
+        name="Office (WireGuard)",
+        model=MODEL_WIREGUARD_VPN,
+    )
 
-    assert connection_names_from_devices(hass, entry.entry_id) == {
-        "uid-decorated": "Office",
-        "uid-genuine": "Office (IPSec)",
+    assert connection_keys_from_devices(hass, entry.entry_id) == {
+        "uid-decorated": ("Office", "IPSec"),
+        "uid-genuine": ("Office (IPSec)", None),
+        "uid-historical": ("Office", "WireGuard"),
     }
+    # With live poll names, the genuine historical name survives: our
+    # WireGuard model alone cannot prove the suffix was added by us.
+    live_keys = connection_keys_from_devices(
+        hass, entry.entry_id, live_names={"Office (WireGuard)"}
+    )
+    assert live_keys["uid-historical"] == ("Office (WireGuard)", "WireGuard")
+    assert live_keys["uid-decorated"] == ("Office (IPSec)", "IPSec")

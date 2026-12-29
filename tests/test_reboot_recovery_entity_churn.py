@@ -181,7 +181,7 @@ def test_name_bijection_uid_remap_success_and_refuse() -> None:
     mapping, reason = name_bijection_uid_remap(
         {"old-a", "old-b"},
         {"new-a", "new-b"},
-        {"old-a": "Office VPN", "old-b": "Guest VPN"},
+        {"old-a": ("Office VPN", None), "old-b": ("Guest VPN", None)},
         {
             "new-a": {"name": "Office VPN"},
             "new-b": {"name": "Guest VPN"},
@@ -193,7 +193,7 @@ def test_name_bijection_uid_remap_success_and_refuse() -> None:
     mapping, reason = name_bijection_uid_remap(
         {"old-a", "old-b"},
         {"new-a", "new-b"},
-        {"old-a": "Same", "old-b": "Same"},
+        {"old-a": ("Same", None), "old-b": ("Same", None)},
         {
             "new-a": {"name": "Same"},
             "new-b": {"name": "Other"},
@@ -201,6 +201,38 @@ def test_name_bijection_uid_remap_success_and_refuse() -> None:
     )
     assert mapping is None
     assert reason == "duplicate_old_name"
+
+
+def test_name_bijection_refuses_cross_protocol_pairing() -> None:
+    """Same name with different known protocols must never merge."""
+    mapping, reason = name_bijection_uid_remap(
+        {"old-a"},
+        {"new-a"},
+        {"old-a": ("Office", "IPSec")},
+        {"new-a": {"name": "Office", "access_type": "4"}},
+    )
+    assert mapping is None
+    assert reason == "protocol_mismatch"
+
+    # Unknown old protocol (pre-labelling device) stays compatible.
+    mapping, reason = name_bijection_uid_remap(
+        {"old-a"},
+        {"new-a"},
+        {"old-a": ("Office", None)},
+        {"new-a": {"name": "Office", "access_type": "2"}},
+    )
+    assert reason is None
+    assert mapping == {"old-a": "new-a"}
+
+    # Same known protocol remaps as before.
+    mapping, reason = name_bijection_uid_remap(
+        {"old-a"},
+        {"new-a"},
+        {"old-a": ("Office", "WireGuard")},
+        {"new-a": {"name": "Office", "access_type": "4"}},
+    )
+    assert reason is None
+    assert mapping == {"old-a": "new-a"}
 
 
 @pytest.mark.asyncio

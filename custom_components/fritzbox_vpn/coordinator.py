@@ -59,9 +59,11 @@ from .const import (
     connection_device_model,
     connection_device_name,
     host_from_config,
+    vpn_protocol_label,
 )
 from .entity_registry import (
-    connection_names_from_devices,
+    connection_keys_from_devices,
+    connection_live_names,
     get_connection_device,
     remap_connection_uids,
     remove_superseded_connection_generations,
@@ -190,6 +192,7 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
         self._missing_uid_counts: dict[str, int] = {}
         self._confirmed_orphan_uids: set[str] = set()
         self._uid_names: dict[str, str] = {}
+        self._uid_keys: dict[str, tuple[str, str | None]] = {}
         self._uid_remap: dict[str, str] = {}
         self._registry_identity_seeded = False
         self._recovering_until: float | None = None
@@ -495,6 +498,7 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
             name = payload.get(API_KEY_NAME)
             if name:
                 self._uid_names[uid] = str(name)
+                self._uid_keys[uid] = (str(name), vpn_protocol_label(payload))
 
     def _reset_orphan_miss_streaks(self) -> None:
         """Clear in-progress miss counts so confirmations require consecutive successes."""
@@ -589,15 +593,20 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
         if self._registry_identity_seeded or not self.entry_id:
             return
         self._registry_identity_seeded = True
-        names = connection_names_from_devices(self.hass, self.entry_id)
-        for uid, name in names.items():
-            if not self._registry_uid_counts_as_seen(uid, name, connections):
+        keys = connection_keys_from_devices(
+            self.hass,
+            self.entry_id,
+            live_names=connection_live_names(connections),
+        )
+        for uid, (name, protocol) in keys.items():
+            if not self._registry_uid_counts_as_seen(uid, name, protocol, connections):
                 continue
             self._seen_uids.add(uid)
             self._uid_names.setdefault(uid, name)
+            self._uid_keys.setdefault(uid, (name, protocol))
 
     def _registry_uid_counts_as_seen(
-        self, uid: str, name: str, connections: dict[str, Any]
+        self, uid: str, name: str, protocol: str | None, connections: dict[str, Any]
     ) -> bool:
         """True when this registry UID is stable or an older generation."""
         if uid not in connections:
@@ -608,7 +617,14 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
         payload_name = payload.get(API_KEY_NAME)
         if payload_name is None:
             return False
-        return str(payload_name).strip() == name
+        if str(payload_name).strip() != name:
+            return False
+        payload_protocol = vpn_protocol_label(payload)
+        return not (
+            protocol is not None
+            and payload_protocol is not None
+            and protocol != payload_protocol
+        )
 
     def _drop_superseded_generations(self, connections: dict[str, Any]) -> None:
         """Remove older same-name generations and forget their UIDs."""
@@ -625,6 +641,7 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
         for uid in uids:
             self._seen_uids.discard(uid)
             self._uid_names.pop(uid, None)
+            self._uid_keys.pop(uid, None)
             self._missing_uid_counts.pop(uid, None)
             self._confirmed_orphan_uids.discard(uid)
 
@@ -638,8 +655,12 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
         if not removed or not added:
             return
 
+        old_keys = {
+            uid: self._uid_keys.get(uid, (self._uid_names.get(uid, ""), None))
+            for uid in removed
+        }
         mapping, reason = name_bijection_uid_remap(
-            removed, added, self._uid_names, connections
+            removed, added, old_keys, connections
         )
         host = host_from_config(self.config)
         if mapping is None:
@@ -672,6 +693,13 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
                 payload = connections.get(new_uid)
                 if isinstance(payload, dict) and payload.get(API_KEY_NAME):
                     self._uid_names[new_uid] = str(payload[API_KEY_NAME])
+            self._uid_keys.pop(old_uid, None)
+            payload = connections.get(new_uid)
+            if isinstance(payload, dict):
+                self._uid_keys[new_uid] = (
+                    self._uid_names.get(new_uid, ""),
+                    vpn_protocol_label(payload),
+                )
             self._missing_uid_counts.pop(old_uid, None)
             self._confirmed_orphan_uids.discard(old_uid)
             _LOGGER.warning(
