@@ -143,7 +143,7 @@ actions:
       message: "VPN {{ states('sensor.<device_name_slug>_status') }} is not connected"
 ```
 
-Replace `<device_name_slug>` with the slugified device name including the protocol suffix (e.g. `office_vpn_wireguard`), or copy the entity ID from Home Assistant.
+Replace `<device_name_slug>` with the device name in lower case with underscores, including the protocol suffix (e.g. `office_vpn_wireguard`), or copy the entity ID from Home Assistant.
 
 ## Actions
 
