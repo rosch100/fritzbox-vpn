@@ -343,8 +343,8 @@ def test_resolve_whois_lookup_presence_and_strict_bool() -> None:
 @pytest.mark.asyncio
 async def test_resolve_global_ips_ip_hosts(hass: HomeAssistant) -> None:
     """Global IPs pass through; private IPs never reach external lookup."""
-    assert await async_resolve_global_ips(hass, "1.2.3.4") == ["1.2.3.4"]
-    assert await async_resolve_global_ips(hass, "192.168.178.1") == []
+    assert await async_resolve_global_ips("1.2.3.4") == ["1.2.3.4"]
+    assert await async_resolve_global_ips("192.168.178.1") == []
 
 
 @pytest.mark.asyncio
@@ -357,7 +357,7 @@ async def test_resolve_global_ips_hostname_filters_and_dedupes(
         "_resolve_host_ips",
         return_value=["192.168.1.1", "1.2.3.4", "1.2.3.4", "5.6.7.8"],
     ):
-        assert await async_resolve_global_ips(hass, "vpn.example.com") == [
+        assert await async_resolve_global_ips("vpn.example.com") == [
             "1.2.3.4",
             "5.6.7.8",
         ]
@@ -385,7 +385,7 @@ async def test_resolve_global_ips_skips_non_ip_results(hass: HomeAssistant) -> N
     with patch.object(
         whois, "_resolve_host_ips", return_value=["not-an-ip", "1.2.3.4"]
     ):
-        assert await async_resolve_global_ips(hass, "vpn.example.com") == ["1.2.3.4"]
+        assert await async_resolve_global_ips("vpn.example.com") == ["1.2.3.4"]
 
 
 @pytest.mark.asyncio
@@ -400,8 +400,8 @@ async def test_resolve_global_ips_reuses_in_flight_job(hass: HomeAssistant) -> N
         return ["1.2.3.4"]
 
     with patch.object(whois, "_resolve_host_ips", side_effect=_blocked):
-        first = asyncio.create_task(async_resolve_global_ips(hass, "vpn.example.com"))
-        second = asyncio.create_task(async_resolve_global_ips(hass, "vpn.example.com"))
+        first = asyncio.create_task(async_resolve_global_ips("vpn.example.com"))
+        second = asyncio.create_task(async_resolve_global_ips("vpn.example.com"))
         await asyncio.sleep(0.1)
         assert calls == ["vpn.example.com"]
         assert len(whois._DNS_IN_FLIGHT) == 1
@@ -422,12 +422,12 @@ async def test_resolve_global_ips_in_flight_cap(hass: HomeAssistant) -> None:
 
     with patch.object(whois, "_resolve_host_ips", side_effect=_blocked):
         tasks = [
-            asyncio.create_task(async_resolve_global_ips(hass, f"h{index}.example.com"))
+            asyncio.create_task(async_resolve_global_ips(f"h{index}.example.com"))
             for index in range(whois.DNS_MAX_IN_FLIGHT)
         ]
         await asyncio.sleep(0.1)
         with pytest.raises(RuntimeError, match="resolver busy"):
-            await async_resolve_global_ips(hass, "extra.example.com")
+            await async_resolve_global_ips("extra.example.com")
         gate.set()
         results = await asyncio.gather(*tasks)
     assert results == [["1.2.3.4"]] * whois.DNS_MAX_IN_FLIGHT
@@ -447,7 +447,7 @@ async def test_resolve_global_ips_dns_timeout_propagates(hass: HomeAssistant) ->
         patch.object(whois, "_resolve_host_ips", side_effect=_slow),
     ):
         with pytest.raises(TimeoutError):
-            await async_resolve_global_ips(hass, "slow.example.com")
+            await async_resolve_global_ips("slow.example.com")
 
 
 @pytest.mark.asyncio
@@ -457,7 +457,7 @@ async def test_resolve_global_ips_dns_error_propagates(hass: HomeAssistant) -> N
         whois, "_resolve_host_ips", side_effect=socket.gaierror("no such host")
     ):
         with pytest.raises(OSError):
-            await async_resolve_global_ips(hass, "missing.example.com")
+            await async_resolve_global_ips("missing.example.com")
 
 
 def _make_coordinator(

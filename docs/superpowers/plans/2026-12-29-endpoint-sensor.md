@@ -84,7 +84,7 @@ Tests: `tests/test_whois.py` (neu).
   (nicht gecached; nächster Poll versucht es erneut).
   `aiohttp.ClientError`, Timeout und JSON-Fehler werden **nicht** geschluckt,
   sondern durchgereicht (Vertrag: Coordinator fängt und cached nicht).
-- `async_resolve_global_ips(hass, host) -> list[str]`: bleibt global
+- `async_resolve_global_ips(host) -> list[str]`: bleibt global
   (`ipaddress.is_global`); IP-Host direkt, sonst `socket.getaddrinfo` im
   Executor (eigene Funktion `_resolve_host_ips` als Test-Seam), Duplikate
   entfernt, Reihenfolge stabil. DNS-Fehler (`OSError`) wird durchgereicht;

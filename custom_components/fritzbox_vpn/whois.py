@@ -22,7 +22,6 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from aiohttp import ClientSession, ClientTimeout
-from homeassistant.core import HomeAssistant
 
 from .const import CONF_WHOIS_LOOKUP, DEFAULT_WHOIS_LOOKUP
 
@@ -201,7 +200,7 @@ def _finish_dns_job(future: asyncio.Future[list[str]], host: str) -> None:
         future.exception()
 
 
-async def async_resolve_global_ips(hass: HomeAssistant, host: str) -> list[str]:
+async def async_resolve_global_ips(host: str) -> list[str]:
     """Global IPs for host; DNS errors propagate (callers must not cache)."""
     try:
         ip = ipaddress.ip_address(host)

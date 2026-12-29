@@ -281,7 +281,7 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
         self, session: ClientSession, host: str
     ) -> str | None:
         """First provider name across the host's global IPs (may raise)."""
-        ips = await async_resolve_global_ips(self.hass, host)
+        ips = await async_resolve_global_ips(host)
         if not ips:
             _LOGGER.debug(
                 "Endpoint provider lookup for host %s: no global IP to query",
