@@ -285,12 +285,12 @@ async def test_recovery_uid_remap_updates_registry_and_alias(
         )
         is None
     )
-    assert device_registry.async_get_device(
-        identifiers={(DOMAIN, entry.entry_id, "new-abc")}
+    assert device_registry.async_get_device_by_identifier(
+        (DOMAIN, entry.entry_id, "new-abc"), entry.entry_id
     )
     assert (
-        device_registry.async_get_device(
-            identifiers={(DOMAIN, entry.entry_id, "old-abc")}
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, entry.entry_id, "old-abc"), entry.entry_id
         )
         is None
     )
@@ -703,8 +703,8 @@ async def test_uid_remap_records_only_applied_pairs(
     assert registry.async_get_entity_id(
         "switch", DOMAIN, vpn_unique_id("old-abc", UNIQUE_ID_SUFFIX_SWITCH)
     )
-    assert device_registry.async_get_device(
-        identifiers={(DOMAIN, entry.entry_id, "old-abc")}
+    assert device_registry.async_get_device_by_identifier(
+        (DOMAIN, entry.entry_id, "old-abc"), entry.entry_id
     )
 
 
@@ -800,9 +800,9 @@ async def test_uid_remap_applies_only_when_all_platforms_and_device_succeed(
     assert registry.async_get_entity_id(
         "binary_sensor", DOMAIN, vpn_unique_id("new-abc", UNIQUE_ID_SUFFIX_CONNECTED)
     )
-    assert device_registry.async_get_device(
-        identifiers={(DOMAIN, entry.entry_id, "new-abc")}
+    assert device_registry.async_get_device_by_identifier(
+        (DOMAIN, entry.entry_id, "new-abc"), entry.entry_id
     )
-    assert device_registry.async_get_device(
-        identifiers={(DOMAIN, entry.entry_id, "old-def")}
+    assert device_registry.async_get_device_by_identifier(
+        (DOMAIN, entry.entry_id, "old-def"), entry.entry_id
     )

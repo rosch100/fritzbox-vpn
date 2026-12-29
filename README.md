@@ -17,7 +17,7 @@ This integration allows you to control WireGuard VPN connections and supported I
 
 ## Installation
 
-Requires **Home Assistant 2026.1.0** or newer.
+Requires **Home Assistant 2026.8.2** or newer.
 
 1. Open HACS in Home Assistant
 2. Go to Integrations

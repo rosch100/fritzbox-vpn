@@ -443,13 +443,13 @@ def remap_connection_uids(
         planned_entities.setdefault(old_uid, []).append((entry, new_unique_id))
 
     for old_uid, new_uid in old_to_new.items():
-        device = device_registry.async_get_device(
-            identifiers={(DOMAIN, entry_id, old_uid)}
+        device = device_registry.async_get_device_by_identifier(
+            (DOMAIN, entry_id, old_uid), entry_id
         )
         if device is None:
             continue
-        existing_new = device_registry.async_get_device(
-            identifiers={(DOMAIN, entry_id, new_uid)}
+        existing_new = device_registry.async_get_device_by_identifier(
+            (DOMAIN, entry_id, new_uid), entry_id
         )
         if existing_new is not None and existing_new.id != device.id:
             _LOGGER.error(
@@ -583,7 +583,9 @@ def repair_orphan_base_suffix_merges(
             )
 
     for uid in orphan_uids:
-        device = device_registry.async_get_device(identifiers={(DOMAIN, entry_id, uid)})
+        device = device_registry.async_get_device_by_identifier(
+            (DOMAIN, entry_id, uid), entry_id
+        )
         if device is None:
             continue
         if er.async_entries_for_device(registry, device.id):
@@ -635,7 +637,9 @@ def remove_orphaned_entities(
 
     device_registry = dr.async_get(hass)
     for uid in uids_removed:
-        device = device_registry.async_get_device(identifiers={(DOMAIN, entry_id, uid)})
+        device = device_registry.async_get_device_by_identifier(
+            (DOMAIN, entry_id, uid), entry_id
+        )
         if device:
             device_registry.async_remove_device(device.id)
             _LOGGER.info(

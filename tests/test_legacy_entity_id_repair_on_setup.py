@@ -166,8 +166,9 @@ async def test_setup_does_not_rename_entities_after_device_rename(
     ]
 
     device_registry = dr.async_get(hass)
-    device = device_registry.async_get_device(
-        identifiers={(DOMAIN, mock_config_entry.entry_id, connection_uid)}
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, mock_config_entry.entry_id, connection_uid),
+        mock_config_entry.entry_id,
     )
     assert device is not None
     device_registry.async_update_device(device.id, name_by_user="Renamed VPN")

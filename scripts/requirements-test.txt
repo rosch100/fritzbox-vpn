@@ -5,11 +5,11 @@
 aiohttp>=3.8.0
 # manifest.json depends on ssdp; HA's ssdp component imports async_upnp_client
 async-upnp-client>=0.33.0
-homeassistant==2026.8.2
-# Match the habluetooth pin from HA 2026.8.2's package_constraints.txt;
+homeassistant==2026.10.4
+# Match the habluetooth pin from HA 2026.10.4's package_constraints.txt;
 # newer transitive releases removed recover_adapter used by the test plugin.
-habluetooth==6.26.5
+habluetooth==7.1.2
 pytest>=8.0
 pytest-asyncio>=0.24
 pytest-cov>=5.0
-pytest-homeassistant-custom-component==0.13.356
+pytest-homeassistant-custom-component==0.13.375
