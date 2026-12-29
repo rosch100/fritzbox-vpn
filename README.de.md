@@ -108,7 +108,7 @@ Alle Zugangsdaten (Benutzername und Passwort) werden sicher von Home Assistant g
 
 Nach der Konfiguration findest du für jede VPN-Verbindung folgende Entitäten:
 
-Die Entitäts-ID setzt sich aus dem kleingeschriebenen, bindestrichfreien Verbindungsnamen (z. B. `office_vpn` für „Office VPN“) und einem festen Suffix zusammen — der Endpunkt-Sensor heißt `sensor.office_vpn_endpoint`. Die Verbindungs-UID ist Teil der internen `unique_id`, nicht der Entitäts-ID; bei Abweichungen die tatsächliche Entitäts-ID aus Home Assistant kopieren.
+Die Entitäts-ID setzt sich aus dem Slug des vollständigen Gerätenamens einschließlich Protokollsuffix (bei von dieser Integrationsversion angelegten Verbindungen) und einem festen Suffix zusammen — der Endpunkt-Sensor einer „Office VPN“-WireGuard-Verbindung heißt `sensor.office_vpn_wireguard_endpoint` (IPSec: `sensor.office_vpn_ipsec_endpoint`). Die Verbindungs-UID ist Teil der internen `unique_id`, nicht der Entitäts-ID; bei Abweichungen die tatsächliche Entitäts-ID aus Home Assistant kopieren.
 
 ### Switch
 - Zweck: VPN-Verbindungen ein- und ausschalten (Aktiviert/Deaktiviert)

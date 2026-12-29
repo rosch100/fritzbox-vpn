@@ -108,7 +108,7 @@ All credentials (username and password) are securely stored by Home Assistant:
 
 After configuration, you will find the following entities for each VPN connection:
 
-Entity IDs combine the slugified connection name (e.g. `office_vpn` for "Office VPN") with a fixed suffix — the endpoint sensor is `sensor.office_vpn_endpoint`. The connection UID is part of the internal `unique_id`, not of the entity ID; copy the actual entity ID from Home Assistant if it differs.
+Entity IDs combine the slugified device name — including the protocol suffix for connections created by this integration version — with a fixed suffix: the endpoint sensor of an "Office VPN" WireGuard connection is `sensor.office_vpn_wireguard_endpoint` (IPSec: `sensor.office_vpn_ipsec_endpoint`). The connection UID is part of the internal `unique_id`, not of the entity ID; copy the actual entity ID from Home Assistant if it differs.
 
 ### Switch
 - Purpose: Turn VPN connections on and off (Enabled/Disabled)
