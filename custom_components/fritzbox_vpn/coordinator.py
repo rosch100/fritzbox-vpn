@@ -192,7 +192,7 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
         self._missing_uid_counts: dict[str, int] = {}
         self._confirmed_orphan_uids: set[str] = set()
         self._uid_names: dict[str, str] = {}
-        self._uid_keys: dict[str, tuple[str, str | None]] = {}
+        self._uid_keys: dict[str, tuple[str, str | None, bool]] = {}
         self._uid_remap: dict[str, str] = {}
         self._registry_identity_seeded = False
         self._recovering_until: float | None = None
@@ -498,7 +498,7 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
             name = payload.get(API_KEY_NAME)
             if name:
                 self._uid_names[uid] = str(name)
-                self._uid_keys[uid] = (str(name), vpn_protocol_label(payload))
+                self._uid_keys[uid] = (str(name), vpn_protocol_label(payload), True)
 
     def _reset_orphan_miss_streaks(self) -> None:
         """Clear in-progress miss counts so confirmations require consecutive successes."""
@@ -592,18 +592,23 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
         """
         if self._registry_identity_seeded or not self.entry_id:
             return
+        if not connections:
+            # An empty poll carries no live context to resolve decorated
+            # display names; seeding now would cache them as identities.
+            # Retry on the first non-empty poll instead.
+            return
         self._registry_identity_seeded = True
         keys = connection_keys_from_devices(
             self.hass,
             self.entry_id,
             live_names=connection_live_names(connections),
         )
-        for uid, (name, protocol) in keys.items():
+        for uid, (name, protocol, resolved) in keys.items():
             if not self._registry_uid_counts_as_seen(uid, name, protocol, connections):
                 continue
             self._seen_uids.add(uid)
             self._uid_names.setdefault(uid, name)
-            self._uid_keys.setdefault(uid, (name, protocol))
+            self._uid_keys.setdefault(uid, (name, protocol, resolved))
 
     def _registry_uid_counts_as_seen(
         self, uid: str, name: str, protocol: str | None, connections: dict[str, Any]
@@ -656,7 +661,7 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
             return
 
         old_keys = {
-            uid: self._uid_keys.get(uid, (self._uid_names.get(uid, ""), None))
+            uid: self._uid_keys.get(uid, (self._uid_names.get(uid, ""), None, False))
             for uid in removed
         }
         mapping, reason = name_bijection_uid_remap(
@@ -699,6 +704,7 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
                 self._uid_keys[new_uid] = (
                     self._uid_names.get(new_uid, ""),
                     vpn_protocol_label(payload),
+                    True,
                 )
             self._missing_uid_counts.pop(old_uid, None)
             self._confirmed_orphan_uids.discard(old_uid)

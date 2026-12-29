@@ -349,6 +349,75 @@ async def test_uid_remap_refuses_cross_protocol_same_name(
 
 
 @pytest.mark.asyncio
+async def test_empty_first_poll_does_not_poison_uid_remap(
+    hass: HomeAssistant,
+) -> None:
+    """Seeding waits for a non-empty poll; a later UID change still remaps."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"host": "192.168.178.1", "username": "u", "password": "p"},
+    )
+    entry.add_to_hass(hass)
+    entry.mock_state(hass, ConfigEntryState.LOADED)
+    coordinator = FritzBoxVPNCoordinator(hass, entry.data, None, entry.entry_id)
+    entry.runtime_data = FritzboxVpnRuntimeData(coordinator=coordinator)
+
+    old_uid = "vpnconnection7117"
+    new_uid = "vpnconnection7200"
+    registry = er.async_get(hass)
+    registry.async_get_or_create(
+        "switch",
+        DOMAIN,
+        vpn_unique_id(old_uid, UNIQUE_ID_SUFFIX_SWITCH),
+        config_entry=entry,
+    )
+    dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, entry.entry_id, old_uid)},
+        name="Office (WireGuard)",
+        model=MODEL_WIREGUARD_VPN,
+    )
+
+    # First poll after startup answers empty (e.g. box still booting).
+    coordinator.fritz_session.async_get_vpn_connections = AsyncMock(return_value={})
+    coordinator.async_set_updated_data(await coordinator._async_update_data())
+
+    add_calls: list[list] = []
+
+    def _async_add_entities(entities, **kwargs):
+        add_calls.append(list(entities))
+
+    def _create_entities(coord, uids):
+        entities = []
+        for uid in uids:
+            entity = MagicMock()
+            entity.unique_id = vpn_unique_id(uid, UNIQUE_ID_SUFFIX_SWITCH)
+            entity._connection_uid = uid
+            entities.append(entity)
+        return entities
+
+    await setup_vpn_platform(
+        entry,
+        _async_add_entities,
+        platform="switch",
+        create_entities=_create_entities,
+    )
+
+    coordinator.fritz_session.async_get_vpn_connections = AsyncMock(
+        return_value={new_uid: _payload(new_uid, "Office")}
+    )
+    coordinator.async_set_updated_data(await coordinator._async_update_data())
+    await hass.async_block_till_done()
+
+    unique_ids = {
+        item.unique_id
+        for item in er.async_entries_for_config_entry(registry, entry.entry_id)
+    }
+    assert unique_ids == {vpn_unique_id(new_uid, UNIQUE_ID_SUFFIX_SWITCH)}
+    assert coordinator.resolve_connection_uid(old_uid) == new_uid
+
+
+@pytest.mark.asyncio
 async def test_legacy_only_device_merges_on_platform_setup(
     hass: HomeAssistant,
 ) -> None:
@@ -431,47 +500,59 @@ def test_get_connection_device_plural_miss_skips_legacy_lookup() -> None:
 
 def test_undecorated_device_name_requires_our_model() -> None:
     """Genuine suffix names survive; our decorated names strip only by model."""
-    assert undecorated_device_name("Office (IPSec)", MODEL_IPSEC_VPN) == "Office"
-    assert (
-        undecorated_device_name("Office (WireGuard)", MODEL_WIREGUARD_VPN) == "Office"
+    assert undecorated_device_name("Office (IPSec)", MODEL_IPSEC_VPN) == (
+        "Office",
+        True,
     )
-    assert (
-        undecorated_device_name("Office (IPSec)", "FRITZ!Box 7590") == "Office (IPSec)"
+    assert undecorated_device_name("Office (WireGuard)", MODEL_WIREGUARD_VPN) == (
+        "Office",
+        True,
     )
-    assert undecorated_device_name("Office (IPSec)", None) == "Office (IPSec)"
+    assert undecorated_device_name("Office (IPSec)", "FRITZ!Box 7590") == (
+        "Office (IPSec)",
+        True,
+    )
+    assert undecorated_device_name("Office (IPSec)", None) == ("Office (IPSec)", True)
     assert protocol_for_device_model(MODEL_IPSEC_VPN) == "IPSec"
     assert protocol_for_device_model("FRITZ!Box 7590") is None
 
 
 def test_undecorated_device_name_uses_live_names() -> None:
-    """Live poll names decide whether a suffix is ours or genuine."""
+    """Live poll names decide resolution; ambiguity stays unresolved."""
     wg = MODEL_WIREGUARD_VPN
-    # Genuine historical name is live → keep it.
-    assert (
-        undecorated_device_name("Office (WireGuard)", wg, {"Office (WireGuard)"})
-        == "Office (WireGuard)"
-    )
+    # Full name live, stripped not: could be our decoration of a sibling
+    # connection or a genuine name → unresolved, never a proven identity.
+    assert undecorated_device_name(
+        "Office (WireGuard)", wg, {"Office (WireGuard)"}
+    ) == ("Office (WireGuard)", False)
     # Only the stripped name is live → the suffix was our decoration.
-    assert undecorated_device_name("Office (WireGuard)", wg, {"Office"}) == "Office"
-    # Ambiguous (both live) → keep the full name (safe default).
-    assert (
-        undecorated_device_name(
-            "Office (WireGuard)", wg, {"Office", "Office (WireGuard)"}
-        )
-        == "Office (WireGuard)"
+    assert undecorated_device_name("Office (WireGuard)", wg, {"Office"}) == (
+        "Office",
+        True,
     )
-    # Neither live → keep the full name; identity logic must not guess.
+    # Ambiguous (both live) → unresolved full name.
+    assert undecorated_device_name(
+        "Office (WireGuard)", wg, {"Office", "Office (WireGuard)"}
+    ) == ("Office (WireGuard)", False)
+    # Neither live (incl. empty poll) → unresolved; callers must defer.
     assert undecorated_device_name("Office (WireGuard)", wg, {"Other"}) == (
-        "Office (WireGuard)"
+        "Office (WireGuard)",
+        False,
     )
+    assert undecorated_device_name("Office (WireGuard)", wg, set()) == (
+        "Office (WireGuard)",
+        False,
+    )
+    # No suffix → resolved as-is.
+    assert undecorated_device_name("Office", wg, {"Office"}) == ("Office", True)
 
 
 def test_superseded_uids_keep_other_protocol_same_name() -> None:
     """A poll with both protocols live only retires the older WireGuard UID."""
     keys = {
-        "wg-live": ("Office", "WireGuard"),
-        "wg-old": ("Office", "WireGuard"),
-        "ipsec-live": ("Office", "IPSec"),
+        "wg-live": ("Office", "WireGuard", True),
+        "wg-old": ("Office", "WireGuard", True),
+        "ipsec-live": ("Office", "IPSec", True),
     }
     connections = {
         "wg-live": _payload("wg-live", "Office"),
@@ -487,9 +568,9 @@ def test_superseded_uids_keep_other_protocol_same_name() -> None:
 def test_superseded_uids_require_unique_live_candidate() -> None:
     """Two compatible live UIDs make the match ambiguous: retire nothing."""
     keys = {
-        "a": ("Office", "WireGuard"),
-        "b": ("Office", "WireGuard"),
-        "c": ("Office", "WireGuard"),
+        "a": ("Office", "WireGuard", True),
+        "b": ("Office", "WireGuard", True),
+        "c": ("Office", "WireGuard", True),
     }
     # Partial poll with a and b live: c must survive (no unique successor).
     partial = {"a": _payload("a", "Office"), "b": _payload("b", "Office")}
@@ -499,8 +580,18 @@ def test_superseded_uids_require_unique_live_candidate() -> None:
     assert superseded_connection_uids(keys, single) == {"b", "c"}
 
 
+def test_superseded_uids_skip_unresolved_identity() -> None:
+    """An unresolved display name must never be retired as a generation."""
+    keys = {
+        "wg-decorated": ("Office (WireGuard)", "WireGuard", False),
+        "wg-live": ("Office (WireGuard)", "WireGuard", True),
+    }
+    connections = {"wg-live": _payload("wg-live", "Office (WireGuard)")}
+    assert superseded_connection_uids(keys, connections) == set()
+
+
 @pytest.mark.asyncio
-async def test_connection_names_from_devices_decoration_proof(
+async def test_connection_keys_from_devices_decoration_proof(
     hass: HomeAssistant,
 ) -> None:
     """Our suffix strips only for devices carrying our protocol model."""
@@ -530,14 +621,15 @@ async def test_connection_names_from_devices_decoration_proof(
     )
 
     assert connection_keys_from_devices(hass, entry.entry_id) == {
-        "uid-decorated": ("Office", "IPSec"),
-        "uid-genuine": ("Office (IPSec)", None),
-        "uid-historical": ("Office", "WireGuard"),
+        "uid-decorated": ("Office", "IPSec", True),
+        "uid-genuine": ("Office (IPSec)", None, True),
+        "uid-historical": ("Office", "WireGuard", True),
     }
-    # With live poll names, the genuine historical name survives: our
-    # WireGuard model alone cannot prove the suffix was added by us.
+    # With live poll names, a suffixed display name whose stripped form
+    # is not live cannot be proven ours or genuine → unresolved; such
+    # keys are excluded from cleanup and remapping by the consumers.
     live_keys = connection_keys_from_devices(
         hass, entry.entry_id, live_names={"Office (WireGuard)"}
     )
-    assert live_keys["uid-historical"] == ("Office (WireGuard)", "WireGuard")
-    assert live_keys["uid-decorated"] == ("Office (IPSec)", "IPSec")
+    assert live_keys["uid-historical"] == ("Office (WireGuard)", "WireGuard", False)
+    assert live_keys["uid-decorated"] == ("Office (IPSec)", "IPSec", False)

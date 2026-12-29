@@ -183,30 +183,30 @@ def protocol_for_device_model(model: str | None) -> str | None:
 
 def undecorated_device_name(
     device_name: str, model: str | None, live_names: set[str] | None = None
-) -> str:
-    """Raw connection name with our decoration removed, if provably ours.
+) -> tuple[str, bool]:
+    """(raw name, resolved) with our decoration removed if provably ours.
 
     The device model must be one of ours (``IPSec VPN``/``WireGuard
-    VPN``). When ``live_names`` (the current poll's raw names) is
-    given, the suffix is stripped only if the stripped name is live
-    and the full name is not: a genuine connection named e.g.
-    ``Office (WireGuard)`` keeps its full name, because historical
-    devices already carry our WireGuard model with the raw name. The
-    model alone cannot prove we added the suffix. Without live
-    context the model alone decides (context-free callers).
+    VPN``). With live context (``live_names`` = current poll's raw
+    names) the suffix strips only when the stripped name is live and
+    the full name is not. Every other suffixed shape is ambiguous —
+    the display name could be our decoration of one connection or
+    the genuine name of a same-group sibling — and returns
+    ``resolved=False``: callers must not use such a key for cleanup
+    or remapping. Without live context the model alone decides.
     """
     protocol = protocol_for_device_model(model)
     if protocol is None:
-        return device_name
+        return (device_name, True)
     suffix = f" ({protocol})"
     if not device_name.endswith(suffix):
-        return device_name
+        return (device_name, True)
     stripped = device_name[: -len(suffix)]
-    if live_names is not None and (
-        device_name in live_names or stripped not in live_names
-    ):
-        return device_name
-    return stripped
+    if live_names is None:
+        return (stripped, True)
+    if stripped in live_names and device_name not in live_names:
+        return (stripped, True)
+    return (device_name, False)
 
 
 INTEGRATION_TITLE = "Fritz!Box VPN"
