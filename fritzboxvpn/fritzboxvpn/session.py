@@ -486,7 +486,11 @@ class FritzBoxVPNSession:
                         "VPN REST endpoint unavailable; using legacy WireGuard "
                         "listing without IPSec user connections"
                     )
-                self._listing_mode = mode
+                # In IPSec mode only cache REST: a legacy fallback after
+                # a transient REST error must not stick, or IPSec would
+                # never be probed again.
+                if mode == LISTING_MODE_REST or not self.include_ipsec:
+                    self._listing_mode = mode
                 return result
 
         # Missing payloads are typical while the box is rebooting or the

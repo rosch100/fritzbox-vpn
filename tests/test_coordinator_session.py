@@ -12,7 +12,6 @@ from fritzboxvpn.const import (
     AUTH_HEADER_PREFIX,
     HEADER_CLIENT_NAME,
     HEADER_VALUE_CLIENT_NAME,
-    LISTING_MODE_DATA_LUA,
     LISTING_MODE_REST,
 )
 
@@ -283,7 +282,7 @@ async def test_session_rest_500_falls_back_to_data_lua() -> None:
     )
     connections = await fb.async_get_vpn_connections()
     assert "conn-abc" in connections
-    assert fb._listing_mode == LISTING_MODE_DATA_LUA
+    assert fb._listing_mode is None
 
 
 @pytest.mark.asyncio
@@ -303,7 +302,36 @@ async def test_session_cached_rest_500_falls_back_to_data_lua() -> None:
     fb._listing_mode = LISTING_MODE_REST
     connections = await fb.async_get_vpn_connections()
     assert "conn-abc" in connections
-    assert fb._listing_mode == LISTING_MODE_DATA_LUA
+    assert fb._listing_mode is None
+
+
+@pytest.mark.asyncio
+async def test_session_rest_recovery_after_500_fallback() -> None:
+    """After a REST-500 fallback, the next poll probes REST again."""
+    ipsec_payload = {
+        "connection": [
+            {"UID": "phone", "name": "Phone", "access_type": "2", "activated": "1"}
+        ]
+    }
+    http = QueuedAiohttpSession(
+        [
+            *_login_sequence(),
+            MockAiohttpResponse(500, text="internal error"),
+            *_login_sequence(),
+            json_response(MOCK_DATA_LUA_JSON),
+            json_response(ipsec_payload),
+        ]
+    )
+    fb = FritzBoxVPNSession(
+        http, MOCK_HOST, MOCK_USERNAME, MOCK_PASSWORD, include_ipsec=True
+    )
+    first = await fb.async_get_vpn_connections()
+    assert "conn-abc" in first
+    assert fb._listing_mode is None
+
+    second = await fb.async_get_vpn_connections()
+    assert "phone" in second
+    assert fb._listing_mode == LISTING_MODE_REST
 
 
 @pytest.mark.asyncio
