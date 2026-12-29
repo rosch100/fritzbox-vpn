@@ -1,0 +1,578 @@
+"""Tests for the opt-in Whois/RDAP provider lookup (issue #87)."""
+
+import asyncio
+import socket
+from collections.abc import Coroutine
+from copy import deepcopy
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+from aiohttp import ClientError
+from custom_components.fritzbox_vpn import whois
+from custom_components.fritzbox_vpn.const import CONF_WHOIS_LOOKUP
+from custom_components.fritzbox_vpn.coordinator import FritzBoxVPNCoordinator
+from custom_components.fritzbox_vpn.whois import (
+    async_fetch_provider_name,
+    async_resolve_global_ips,
+    endpoint_host,
+    parse_provider_name,
+    resolve_whois_lookup,
+)
+from homeassistant.core import HomeAssistant
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from tests.aiohttp_mock import (
+    MockAiohttpResponse,
+    QueuedAiohttpSession,
+    json_response,
+)
+from tests.fixtures import MOCK_HOST, MOCK_PASSWORD, MOCK_USERNAME
+
+RDAP_REGISTRANT = {
+    "name": "MULLVAD-NET",
+    "entities": [
+        {
+            "roles": ["registrant"],
+            "vcardArray": [
+                "vcard",
+                [
+                    ["version", {}, "text", "4.0"],
+                    ["fn", {}, "text", "Mullvad VPN AB"],
+                ],
+            ],
+        }
+    ],
+}
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "expected"),
+    [
+        ("vpn.example.com", "vpn.example.com"),
+        ("VPN.Example.COM:51820", "vpn.example.com"),
+        ("1.2.3.4", "1.2.3.4"),
+        ("1.2.3.4:51820", "1.2.3.4"),
+        ("2001:db8::1", "2001:db8::1"),
+        ("[2001:db8::1]", "2001:db8::1"),
+        ("[2001:db8::1]:51820", "2001:db8::1"),
+        ("  1.2.3.4  ", "1.2.3.4"),
+        ("[2001:db8::1", None),
+        (":51820", None),
+        ("", None),
+        ("   ", None),
+    ],
+)
+def test_endpoint_host(endpoint: str, expected: str | None) -> None:
+    """Host extraction handles ports, brackets, and bare IPv6 addresses."""
+    assert endpoint_host(endpoint) == expected
+
+
+def test_parse_provider_name_registrant_wins() -> None:
+    """Registrant fn beats the RDAP network name."""
+    assert parse_provider_name(RDAP_REGISTRANT) == "Mullvad VPN AB"
+
+
+def test_parse_provider_name_administrative_and_network_fallback() -> None:
+    """Administrative fn is second choice, network name is last resort."""
+    administrative = {
+        "name": "NET-EXAMPLE",
+        "entities": [
+            {
+                "roles": ["administrative"],
+                "vcardArray": ["vcard", [["fn", {}, "text", "Example Networks GmbH"]]],
+            }
+        ],
+    }
+    assert parse_provider_name(administrative) == "Example Networks GmbH"
+    assert parse_provider_name({"name": "NET-EXAMPLE"}) == "NET-EXAMPLE"
+    assert parse_provider_name({"entities": "broken", "name": "NET-EXAMPLE"}) == (
+        "NET-EXAMPLE"
+    )
+
+
+def test_parse_provider_name_malformed_returns_none() -> None:
+    """Broken vCard/RDAP structures yield None, never a guessed name."""
+    assert parse_provider_name(None) is None
+    assert parse_provider_name(["not-a-dict"]) is None
+    assert parse_provider_name({}) is None
+    assert (
+        parse_provider_name(
+            {
+                "name": "NET-FALLBACK",
+                "entities": [
+                    "junk-entity",
+                    {"roles": ["registrant"], "vcardArray": "broken"},
+                ],
+            }
+        )
+        == "NET-FALLBACK"
+    )
+    assert (
+        parse_provider_name(
+            {
+                "name": "  ",
+                "entities": [
+                    {
+                        "roles": ["registrant"],
+                        "vcardArray": ["vcard", [["version", {}, "text", "4.0"]]],
+                    }
+                ],
+            }
+        )
+        is None
+    )
+
+
+@pytest.mark.asyncio
+async def test_fetch_provider_name_success() -> None:
+    """RDAP 200 JSON is parsed; request URL and timeout are fixed."""
+    session = QueuedAiohttpSession([json_response(RDAP_REGISTRANT)])
+    assert await async_fetch_provider_name(session, "1.2.3.4") == "Mullvad VPN AB"
+    [(method, url, kwargs)] = session.requests
+    assert method == "GET"
+    assert url == "https://rdap.org/ip/1.2.3.4"
+    assert kwargs["timeout"].total == 5
+
+
+@pytest.mark.asyncio
+async def test_fetch_provider_name_http_error_is_definitive_none() -> None:
+    """HTTP non-200 (e.g. 404) returns None instead of raising."""
+    session = QueuedAiohttpSession([MockAiohttpResponse(404, text="not found")])
+    assert await async_fetch_provider_name(session, "1.2.3.4") is None
+
+
+@pytest.mark.asyncio
+async def test_fetch_provider_name_transient_status_raises() -> None:
+    """429/5xx are transient: they raise so callers do not cache them."""
+    for status in (429, 503):
+        session = QueuedAiohttpSession([MockAiohttpResponse(status, text="busy")])
+        with pytest.raises(RuntimeError, match=str(status)):
+            await async_fetch_provider_name(session, "1.2.3.4")
+
+
+@pytest.mark.asyncio
+async def test_fetch_provider_name_transport_errors_propagate() -> None:
+    """Malformed JSON and client errors propagate (not cached by caller)."""
+    bad_json = QueuedAiohttpSession(
+        [
+            MockAiohttpResponse(
+                200, text="{broken", headers={"Content-Type": "application/json"}
+            )
+        ]
+    )
+    with pytest.raises(ValueError, match="Expecting"):
+        await async_fetch_provider_name(bad_json, "1.2.3.4")
+
+    failing = QueuedAiohttpSession([ClientError("connection reset")])
+    with pytest.raises(ClientError):
+        await async_fetch_provider_name(failing, "1.2.3.4")
+
+
+def test_resolve_whois_lookup_presence_and_strict_bool() -> None:
+    """Options presence wins over config; only a real True enables lookup."""
+    assert resolve_whois_lookup({}, None) is False
+    assert resolve_whois_lookup({CONF_WHOIS_LOOKUP: True}, {}) is True
+    assert resolve_whois_lookup({CONF_WHOIS_LOOKUP: True}, None) is True
+    assert (
+        resolve_whois_lookup({CONF_WHOIS_LOOKUP: True}, {CONF_WHOIS_LOOKUP: False})
+        is False
+    )
+    assert resolve_whois_lookup({}, {CONF_WHOIS_LOOKUP: "true"}) is False
+    assert resolve_whois_lookup({}, {CONF_WHOIS_LOOKUP: True}) is True
+
+
+@pytest.mark.asyncio
+async def test_resolve_global_ips_ip_hosts(hass: HomeAssistant) -> None:
+    """Global IPs pass through; private IPs never reach external lookup."""
+    assert await async_resolve_global_ips(hass, "1.2.3.4") == ["1.2.3.4"]
+    assert await async_resolve_global_ips(hass, "192.168.178.1") == []
+
+
+@pytest.mark.asyncio
+async def test_resolve_global_ips_hostname_filters_and_dedupes(
+    hass: HomeAssistant,
+) -> None:
+    """DNS results are filtered to global IPs and de-duplicated in order."""
+    with patch.object(
+        whois,
+        "_resolve_host_ips",
+        return_value=["192.168.1.1", "1.2.3.4", "1.2.3.4", "5.6.7.8"],
+    ):
+        assert await async_resolve_global_ips(hass, "vpn.example.com") == [
+            "1.2.3.4",
+            "5.6.7.8",
+        ]
+
+
+def test_resolve_host_ips_dedupes_and_skips_garbage() -> None:
+    """_resolve_host_ips normalizes, de-duplicates, and skips bad entries."""
+    fake_infos = [
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("1.2.3.4", 51820)),
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("1.2.3.4", 51820)),
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("999.1.1.1", 51820)),
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ()),
+        (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("2001:4860:4860::8888", 51820)),
+    ]
+    with patch.object(whois.socket, "getaddrinfo", return_value=fake_infos):
+        assert whois._resolve_host_ips("vpn.example.com") == [
+            "1.2.3.4",
+            "2001:4860:4860::8888",
+        ]
+
+
+@pytest.mark.asyncio
+async def test_resolve_global_ips_skips_non_ip_results(hass: HomeAssistant) -> None:
+    """Non-IP resolver results are skipped instead of crashing the lookup."""
+    with patch.object(
+        whois, "_resolve_host_ips", return_value=["not-an-ip", "1.2.3.4"]
+    ):
+        assert await async_resolve_global_ips(hass, "vpn.example.com") == ["1.2.3.4"]
+
+
+@pytest.mark.asyncio
+async def test_resolve_global_ips_dns_timeout_propagates(hass: HomeAssistant) -> None:
+    """A hanging resolver is bounded by the RDAP timeout (not cached)."""
+
+    def slow_job(*_args: object) -> Coroutine:
+        return asyncio.sleep(0.3)
+
+    with (
+        patch.object(whois, "RDAP_TIMEOUT_SECONDS", 0.01),
+        patch.object(hass, "async_add_executor_job", side_effect=slow_job),
+    ):
+        with pytest.raises(TimeoutError):
+            await async_resolve_global_ips(hass, "slow.example.com")
+
+
+@pytest.mark.asyncio
+async def test_resolve_global_ips_dns_error_propagates(hass: HomeAssistant) -> None:
+    """DNS failures propagate so the caller does not cache them."""
+    with patch.object(
+        whois, "_resolve_host_ips", side_effect=socket.gaierror("no such host")
+    ):
+        with pytest.raises(OSError):
+            await async_resolve_global_ips(hass, "missing.example.com")
+
+
+def _make_coordinator(
+    hass: HomeAssistant, options: dict | None, connections: dict
+) -> FritzBoxVPNCoordinator:
+    entry = MockConfigEntry(
+        domain="fritzbox_vpn",
+        data={"host": MOCK_HOST, "username": MOCK_USERNAME, "password": MOCK_PASSWORD},
+    )
+    coordinator = FritzBoxVPNCoordinator(hass, entry.data, options, entry.entry_id)
+    coordinator.fritz_session.async_get_vpn_connections = AsyncMock(
+        return_value=deepcopy(connections)
+    )
+    return coordinator
+
+
+CONN_WITH_IP_ENDPOINT = {
+    "c1": {
+        "uid": "wg-1",
+        "name": "Office VPN",
+        "active": True,
+        "connected": True,
+        "wgEndpoint": "1.2.3.4",
+    }
+}
+
+
+@pytest.mark.asyncio
+async def test_enrichment_sets_provider_and_caches(hass: HomeAssistant) -> None:
+    """Enabled lookup sets provider_name once and caches per host."""
+    coordinator = _make_coordinator(
+        hass, {CONF_WHOIS_LOOKUP: True}, CONN_WITH_IP_ENDPOINT
+    )
+    assert coordinator.whois_lookup_enabled is True
+    fetch = AsyncMock(return_value="Mullvad VPN AB")
+    with (
+        patch(
+            "custom_components.fritzbox_vpn.coordinator.async_fetch_provider_name",
+            new=fetch,
+        ),
+        patch(
+            "custom_components.fritzbox_vpn.coordinator.async_get_clientsession",
+            return_value=MagicMock(),
+        ),
+    ):
+        data = await coordinator._async_update_data()
+        coordinator.data = data
+        assert data["c1"]["provider_name"] == "Mullvad VPN AB"
+        assert coordinator.get_vpn_provider("c1") == "Mullvad VPN AB"
+        await coordinator._async_update_data()
+        assert fetch.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_enrichment_disabled_never_fetches(hass: HomeAssistant) -> None:
+    """Default (opt-in off): no fetch and no provider_name key."""
+    coordinator = _make_coordinator(hass, None, CONN_WITH_IP_ENDPOINT)
+    assert coordinator.whois_lookup_enabled is False
+    fetch = AsyncMock(return_value="Mullvad VPN AB")
+    with patch(
+        "custom_components.fritzbox_vpn.coordinator.async_fetch_provider_name",
+        new=fetch,
+    ):
+        data = await coordinator._async_update_data()
+    assert fetch.await_count == 0
+    assert "provider_name" not in data["c1"]
+
+
+@pytest.mark.asyncio
+async def test_enrichment_private_ip_never_fetches(hass: HomeAssistant) -> None:
+    """Private endpoint IPs are never sent to a public RDAP service."""
+    connections = deepcopy(CONN_WITH_IP_ENDPOINT)
+    connections["c1"]["wgEndpoint"] = "192.168.1.5"
+    coordinator = _make_coordinator(hass, {CONF_WHOIS_LOOKUP: True}, connections)
+    fetch = AsyncMock(return_value="Should Not Be Used")
+    with (
+        patch(
+            "custom_components.fritzbox_vpn.coordinator.async_fetch_provider_name",
+            new=fetch,
+        ),
+        patch(
+            "custom_components.fritzbox_vpn.coordinator.async_get_clientsession",
+            return_value=MagicMock(),
+        ),
+    ):
+        data = await coordinator._async_update_data()
+    assert fetch.await_count == 0
+    assert "provider_name" not in data["c1"]
+
+
+@pytest.mark.asyncio
+async def test_enrichment_failure_does_not_break_poll(hass: HomeAssistant) -> None:
+    """Unexpected lookup errors leave the FritzBox poll successful."""
+    coordinator = _make_coordinator(
+        hass, {CONF_WHOIS_LOOKUP: True}, CONN_WITH_IP_ENDPOINT
+    )
+    fetch = AsyncMock(side_effect=RuntimeError("boom"))
+    with (
+        patch(
+            "custom_components.fritzbox_vpn.coordinator.async_fetch_provider_name",
+            new=fetch,
+        ),
+        patch(
+            "custom_components.fritzbox_vpn.coordinator.async_get_clientsession",
+            return_value=MagicMock(),
+        ),
+    ):
+        data = await coordinator._async_update_data()
+    assert data["c1"]["name"] == "Office VPN"
+    assert "provider_name" not in data["c1"]
+
+
+@pytest.mark.asyncio
+async def test_enrichment_transport_error_not_cached(hass: HomeAssistant) -> None:
+    """Failed lookups are retried on the next poll, not cached forever."""
+    coordinator = _make_coordinator(
+        hass, {CONF_WHOIS_LOOKUP: True}, CONN_WITH_IP_ENDPOINT
+    )
+    fetch = AsyncMock(side_effect=[TimeoutError(), "Recovered Provider"])
+    with (
+        patch(
+            "custom_components.fritzbox_vpn.coordinator.async_fetch_provider_name",
+            new=fetch,
+        ),
+        patch(
+            "custom_components.fritzbox_vpn.coordinator.async_get_clientsession",
+            return_value=MagicMock(),
+        ),
+    ):
+        first = await coordinator._async_update_data()
+        assert "provider_name" not in first["c1"]
+        second = await coordinator._async_update_data()
+        assert second["c1"]["provider_name"] == "Recovered Provider"
+    assert fetch.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_enrichment_hostname_resolves_then_fetches(
+    hass: HomeAssistant,
+) -> None:
+    """Hostname endpoints are resolved to a global IP before RDAP fetch."""
+    connections = deepcopy(CONN_WITH_IP_ENDPOINT)
+    connections["c1"]["wgEndpoint"] = "vpn.example.com:51820"
+    coordinator = _make_coordinator(hass, {CONF_WHOIS_LOOKUP: True}, connections)
+    fetch = AsyncMock(return_value="Mullvad VPN AB")
+    resolve = AsyncMock(return_value=["1.2.3.4"])
+    with (
+        patch(
+            "custom_components.fritzbox_vpn.coordinator.async_fetch_provider_name",
+            new=fetch,
+        ),
+        patch(
+            "custom_components.fritzbox_vpn.coordinator.async_resolve_global_ips",
+            new=resolve,
+        ),
+        patch(
+            "custom_components.fritzbox_vpn.coordinator.async_get_clientsession",
+            return_value=MagicMock(),
+        ),
+    ):
+        data = await coordinator._async_update_data()
+    resolve.assert_awaited_once()
+    assert fetch.await_args.args[1] == "1.2.3.4"
+    assert data["c1"]["provider_name"] == "Mullvad VPN AB"
+
+
+@pytest.mark.asyncio
+async def test_enrichment_session_failure_does_not_break_poll(
+    hass: HomeAssistant,
+) -> None:
+    """Even session creation failure leaves the FritzBox poll successful."""
+    coordinator = _make_coordinator(
+        hass, {CONF_WHOIS_LOOKUP: True}, CONN_WITH_IP_ENDPOINT
+    )
+    fetch = AsyncMock(return_value="Mullvad VPN AB")
+    with (
+        patch(
+            "custom_components.fritzbox_vpn.coordinator.async_fetch_provider_name",
+            new=fetch,
+        ),
+        patch(
+            "custom_components.fritzbox_vpn.coordinator.async_get_clientsession",
+            side_effect=RuntimeError("no session"),
+        ),
+    ):
+        data = await coordinator._async_update_data()
+    assert data["c1"]["name"] == "Office VPN"
+    assert fetch.await_count == 0
+
+
+@pytest.mark.asyncio
+async def test_enrichment_failed_host_once_per_poll(hass: HomeAssistant) -> None:
+    """Two connections sharing a failed host trigger one try per poll."""
+    connections = {
+        "c1": deepcopy(CONN_WITH_IP_ENDPOINT["c1"]),
+        "c2": {
+            **deepcopy(CONN_WITH_IP_ENDPOINT["c1"]),
+            "uid": "wg-2",
+            "name": "Second",
+        },
+    }
+    coordinator = _make_coordinator(hass, {CONF_WHOIS_LOOKUP: True}, connections)
+    fetch = AsyncMock(side_effect=RuntimeError("boom"))
+    with (
+        patch(
+            "custom_components.fritzbox_vpn.coordinator.async_fetch_provider_name",
+            new=fetch,
+        ),
+        patch(
+            "custom_components.fritzbox_vpn.coordinator.async_get_clientsession",
+            return_value=MagicMock(),
+        ),
+    ):
+        data = await coordinator._async_update_data()
+    assert fetch.await_count == 1
+    assert "provider_name" not in data["c1"]
+    assert "provider_name" not in data["c2"]
+
+
+@pytest.mark.asyncio
+async def test_enrichment_definitive_none_is_cached(hass: HomeAssistant) -> None:
+    """A definitive no-result (fetch returns None) is cached across polls."""
+    coordinator = _make_coordinator(
+        hass, {CONF_WHOIS_LOOKUP: True}, CONN_WITH_IP_ENDPOINT
+    )
+    fetch = AsyncMock(return_value=None)
+    with (
+        patch(
+            "custom_components.fritzbox_vpn.coordinator.async_fetch_provider_name",
+            new=fetch,
+        ),
+        patch(
+            "custom_components.fritzbox_vpn.coordinator.async_get_clientsession",
+            return_value=MagicMock(),
+        ),
+    ):
+        data = await coordinator._async_update_data()
+        await coordinator._async_update_data()
+    assert fetch.await_count == 1
+    assert "provider_name" not in data["c1"]
+
+
+@pytest.mark.asyncio
+async def test_enrichment_no_global_ip_is_cached_definitively(
+    hass: HomeAssistant,
+) -> None:
+    """Hostnames without a global IP are definitive: no retry per poll."""
+    connections = deepcopy(CONN_WITH_IP_ENDPOINT)
+    connections["c1"]["wgEndpoint"] = "vpn.example.com"
+    coordinator = _make_coordinator(hass, {CONF_WHOIS_LOOKUP: True}, connections)
+    fetch = AsyncMock(return_value="Should Not Be Used")
+    resolve = AsyncMock(return_value=[])
+    with (
+        patch(
+            "custom_components.fritzbox_vpn.coordinator.async_fetch_provider_name",
+            new=fetch,
+        ),
+        patch(
+            "custom_components.fritzbox_vpn.coordinator.async_resolve_global_ips",
+            new=resolve,
+        ),
+        patch(
+            "custom_components.fritzbox_vpn.coordinator.async_get_clientsession",
+            return_value=MagicMock(),
+        ),
+    ):
+        await coordinator._async_update_data()
+        data = await coordinator._async_update_data()
+    assert resolve.await_count == 1
+    assert fetch.await_count == 0
+    assert "provider_name" not in data["c1"]
+
+
+@pytest.mark.asyncio
+async def test_enrichment_multi_ip_chain(hass: HomeAssistant) -> None:
+    """First IP without a name falls through; first name wins the chain."""
+    connections = deepcopy(CONN_WITH_IP_ENDPOINT)
+    connections["c1"]["wgEndpoint"] = "vpn.example.com"
+    coordinator = _make_coordinator(hass, {CONF_WHOIS_LOOKUP: True}, connections)
+    fetch = AsyncMock(side_effect=[None, "Second Provider"])
+    resolve = AsyncMock(return_value=["1.2.3.4", "5.6.7.8"])
+    with (
+        patch(
+            "custom_components.fritzbox_vpn.coordinator.async_fetch_provider_name",
+            new=fetch,
+        ),
+        patch(
+            "custom_components.fritzbox_vpn.coordinator.async_resolve_global_ips",
+            new=resolve,
+        ),
+        patch(
+            "custom_components.fritzbox_vpn.coordinator.async_get_clientsession",
+            return_value=MagicMock(),
+        ),
+    ):
+        data = await coordinator._async_update_data()
+    assert data["c1"]["provider_name"] == "Second Provider"
+    assert [call.args[1] for call in fetch.await_args_list] == ["1.2.3.4", "5.6.7.8"]
+
+    coordinator_first = _make_coordinator(hass, {CONF_WHOIS_LOOKUP: True}, connections)
+    fetch_first = AsyncMock(side_effect=["First Provider", "Second Provider"])
+    with (
+        patch(
+            "custom_components.fritzbox_vpn.coordinator.async_fetch_provider_name",
+            new=fetch_first,
+        ),
+        patch(
+            "custom_components.fritzbox_vpn.coordinator.async_resolve_global_ips",
+            new=AsyncMock(return_value=["1.2.3.4", "5.6.7.8"]),
+        ),
+        patch(
+            "custom_components.fritzbox_vpn.coordinator.async_get_clientsession",
+            return_value=MagicMock(),
+        ),
+    ):
+        data_first = await coordinator_first._async_update_data()
+    assert data_first["c1"]["provider_name"] == "First Provider"
+    assert fetch_first.await_count == 1
+
+
+def test_get_vpn_provider_unknown_connection(hass: HomeAssistant) -> None:
+    """Provider lookup for unknown/absent connections is None."""
+    coordinator = _make_coordinator(hass, None, CONN_WITH_IP_ENDPOINT)
+    assert coordinator.get_vpn_provider("missing") is None

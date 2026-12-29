@@ -2,13 +2,15 @@
 
 from typing import Any
 
-from fritzboxvpn import API_KEY_UID
+from fritzboxvpn import API_KEY_UID, connection_endpoint
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import (
+    UNIQUE_ID_SUFFIX_ENDPOINT,
+    UNIQUE_ID_SUFFIX_PROVIDER,
     UNIQUE_ID_SUFFIX_STATUS,
     UNIQUE_ID_SUFFIX_UID,
     UNIQUE_ID_SUFFIX_VPN_UID,
@@ -34,11 +36,17 @@ async def async_setup_entry(
         uid: str,
         conn: dict[str, Any],
     ) -> list[SensorEntity]:
-        return [
+        sensors: list[SensorEntity] = [
             FritzBoxVPNStatusSensor(coordinator, entry, uid, conn),
+            FritzBoxVPNEndpointSensor(coordinator, entry, uid, conn),
             FritzBoxVPNUIDSensor(coordinator, entry, uid, conn),
             FritzBoxVPNVPNUIDSensor(coordinator, entry, uid, conn),
         ]
+        # Opt-in only: the provider sensor exists only when the user
+        # explicitly enabled whois_lookup (strict bool, see coordinator).
+        if coordinator.whois_lookup_enabled is True:
+            sensors.append(FritzBoxVPNProviderSensor(coordinator, entry, uid, conn))
+        return sensors
 
     def _create_entities(
         coordinator: FritzBoxVPNCoordinator, uids: set[str]
@@ -139,3 +147,56 @@ class FritzBoxVPNVPNUIDSensor(FritzBoxVPNEntity, SensorEntity):
         if conn is None:
             return ""
         return str(conn.get(API_KEY_UID, ""))
+
+
+class FritzBoxVPNEndpointSensor(FritzBoxVPNEntity, SensorEntity):
+    """Sensor entity for the configured VPN endpoint (domain or remote IP)."""
+
+    def __init__(
+        self,
+        coordinator: FritzBoxVPNCoordinator,
+        entry: FritzboxVpnConfigEntry,
+        connection_uid: str,
+        connection_data: dict[str, Any],
+    ) -> None:
+        super().__init__(
+            coordinator,
+            entry,
+            connection_uid,
+            connection_data,
+            unique_id_suffix=UNIQUE_ID_SUFFIX_ENDPOINT,
+            translation_key="endpoint",
+        )
+
+    @property
+    def native_value(self) -> str | None:
+        """Configured endpoint (wgEndpoint), else remote IP, else unknown."""
+        conn = self._vpn_connection()
+        if conn is None:
+            return None
+        return connection_endpoint(conn)
+
+
+class FritzBoxVPNProviderSensor(FritzBoxVPNEntity, SensorEntity):
+    """Sensor entity for the endpoint provider name (opt-in RDAP lookup)."""
+
+    def __init__(
+        self,
+        coordinator: FritzBoxVPNCoordinator,
+        entry: FritzboxVpnConfigEntry,
+        connection_uid: str,
+        connection_data: dict[str, Any],
+    ) -> None:
+        super().__init__(
+            coordinator,
+            entry,
+            connection_uid,
+            connection_data,
+            unique_id_suffix=UNIQUE_ID_SUFFIX_PROVIDER,
+            translation_key="provider",
+        )
+
+    @property
+    def native_value(self) -> str | None:
+        """Provider name from the coordinator lookup, else unknown."""
+        return self.coordinator.get_vpn_provider(self._connection_uid)

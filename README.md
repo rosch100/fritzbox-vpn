@@ -142,6 +142,17 @@ After configuration, you will find the following entities for each VPN connectio
    - Entity ID: `sensor.fritzbox_vpn_<connection_uid>_vpn_uid`
    - Value: The internal VPN UID string (from `conn.get('uid')`)
 
+4. Endpoint Sensor
+   - Purpose: Shows the configured WireGuard endpoint of the VPN connection (domain or remote IP)
+   - Entity ID: `sensor.fritzbox_vpn_<connection_uid>_endpoint`
+   - Value: The configured endpoint (`wgEndpoint`), otherwise the remote IP (`remoteIp`), otherwise `unknown`
+
+5. Provider Sensor (only with the opt-in Whois/RDAP lookup enabled)
+   - Purpose: Shows the provider name for the endpoint IP from public RDAP data
+   - Entity ID: `sensor.fritzbox_vpn_<connection_uid>_provider`
+   - Value: The provider/network name, or `unknown` if no lookup result is available
+   - Privacy: This sensor exists only if you explicitly enable "Provider lookup via public Whois/RDAP" in the integration options (disabled by default). When enabled, the resolved endpoint IP is sent to rdap.org (and the responsible registry) to resolve the name; hostnames are resolved via DNS first.
+
 You can use these entities to:
 - Turn VPN connections on and off (switch)
 - Monitor connection status (connected binary sensor)

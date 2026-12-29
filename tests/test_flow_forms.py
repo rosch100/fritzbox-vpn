@@ -5,7 +5,10 @@ from unittest.mock import AsyncMock, patch
 import pytest
 import voluptuous as vol
 from custom_components.fritzbox_vpn.const import (
+    CONF_AVAILABILITY_MODE,
     CONF_UPDATE_INTERVAL,
+    CONF_WHOIS_LOOKUP,
+    DEFAULT_AVAILABILITY_MODE,
     ERROR_KEY_CANNOT_CONNECT,
     ERROR_KEY_INVALID_AUTH,
     ERROR_KEY_INVALID_HOST,
@@ -14,6 +17,7 @@ from custom_components.fritzbox_vpn.const import (
 from custom_components.fritzbox_vpn.flow_forms import (
     CannotConnect,
     InvalidAuth,
+    config_and_options_from_configure_input,
     configure_schema,
     configure_schema_for_resubmit,
     confirm_checkbox_schema,
@@ -91,6 +95,41 @@ def test_configure_schema_for_resubmit_preserves_update_interval() -> None:
 
     assert _schema_field_default(resubmit_schema, CONF_UPDATE_INTERVAL) == 60
     assert _schema_field_default(stale_schema, CONF_UPDATE_INTERVAL) == 30
+
+
+def test_configure_schema_whois_lookup_defaults_off() -> None:
+    """Whois lookup is opt-in: default False, stored True is preserved."""
+    default_schema = configure_schema({}, {})
+    assert _schema_field_default(default_schema, CONF_WHOIS_LOOKUP) is False
+
+    enabled_schema = configure_schema({}, {CONF_WHOIS_LOOKUP: True})
+    assert _schema_field_default(enabled_schema, CONF_WHOIS_LOOKUP) is True
+
+    resubmit_schema = configure_schema_for_resubmit({CONF_WHOIS_LOOKUP: True})
+    assert _schema_field_default(resubmit_schema, CONF_WHOIS_LOOKUP) is True
+
+
+def test_config_and_options_whois_lookup_strict_bool() -> None:
+    """Options round-trip stores whois_lookup only for a real True."""
+    base_input = {
+        CONF_HOST: MOCK_HOST,
+        CONF_USERNAME: MOCK_USERNAME,
+        CONF_PASSWORD: MOCK_PASSWORD,
+        CONF_UPDATE_INTERVAL: 30,
+        CONF_AVAILABILITY_MODE: DEFAULT_AVAILABILITY_MODE,
+    }
+    _, options_on = config_and_options_from_configure_input(
+        {**base_input, CONF_WHOIS_LOOKUP: True}
+    )
+    assert options_on[CONF_WHOIS_LOOKUP] is True
+
+    _, options_off = config_and_options_from_configure_input(base_input)
+    assert options_off[CONF_WHOIS_LOOKUP] is False
+
+    _, options_string = config_and_options_from_configure_input(
+        {**base_input, CONF_WHOIS_LOOKUP: "true"}
+    )
+    assert options_string[CONF_WHOIS_LOOKUP] is False
 
 
 def test_confirm_schema_with_current_input() -> None:

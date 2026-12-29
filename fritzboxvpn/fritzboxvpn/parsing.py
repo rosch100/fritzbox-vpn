@@ -17,11 +17,17 @@ from .const import (
     API_KEY_CONNECTED_SINCE,
     API_KEY_CONNECTION,
     API_KEY_DATA,
+    API_KEY_ENDPOINT,
     API_KEY_INIT,
     API_KEY_NAME,
+    API_KEY_REMOTE_IP,
+    API_KEY_REMOTE_IP_ALT,
+    API_KEY_REMOTE_IP_REST,
     API_KEY_STATE,
     API_KEY_UID,
     API_KEY_UID_REST,
+    API_KEY_WG_ENDPOINT,
+    API_KEY_WG_ENDPOINT_REST,
     LOGIN_TAG_BLOCKTIME,
     LOGIN_TAG_CHALLENGE,
     LOGIN_TAG_SID,
@@ -34,6 +40,30 @@ _REST_CONNECTED_BY_STATE = {
     WIREGUARD_STATE_READY: True,
     WIREGUARD_STATE_NOT_ACTIVE: False,
 }
+# Endpoint source spellings across APIs: data.lua uses camelCase, the
+# FRITZ!OS 8.40 REST listing may use snake_case (or not send them at all).
+_ENDPOINT_WG_KEYS = (API_KEY_WG_ENDPOINT, API_KEY_WG_ENDPOINT_REST)
+_ENDPOINT_REMOTE_KEYS = (
+    API_KEY_REMOTE_IP,
+    API_KEY_REMOTE_IP_REST,
+    API_KEY_REMOTE_IP_ALT,
+)
+
+
+def _first_nonempty_string(source: dict[str, Any], keys: tuple[str, ...]) -> str | None:
+    """First trimmed non-empty string for keys; non-strings are skipped."""
+    for key in keys:
+        value = source.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
+def connection_endpoint(conn: dict[str, Any]) -> str | None:
+    """Resolved endpoint: configured wgEndpoint, else remoteIp, else None."""
+    return _first_nonempty_string(conn, _ENDPOINT_WG_KEYS) or _first_nonempty_string(
+        conn, _ENDPOINT_REMOTE_KEYS
+    )
 
 
 def connection_active_from_api(conn: dict[str, Any]) -> bool:
@@ -85,6 +115,11 @@ def normalize_box_connections(box: Any) -> dict[str, Any]:
         entry = dict(c)
         entry[API_KEY_UID] = uid
         entry[API_KEY_ACTIVE] = connection_active_from_api(c)
+        endpoint = connection_endpoint(entry)
+        if endpoint is not None:
+            entry[API_KEY_ENDPOINT] = endpoint
+        else:
+            entry.pop(API_KEY_ENDPOINT, None)
         if uid in result:
             _LOGGER.warning(
                 "Duplicate VPN uid detected after normalization: %r. Latest payload wins.",
@@ -229,13 +264,20 @@ def _rest_wireguard_entry(conn: dict[str, Any]) -> dict[str, Any] | None:
     if uid is None:
         uid = conn.get(API_KEY_UID_REST)
     activated = conn.get(API_KEY_ACTIVATED)
-    return {
+    entry: dict[str, Any] = {
         API_KEY_UID: uid,
         API_KEY_NAME: conn.get(API_KEY_NAME),
         API_KEY_ACTIVATED: activated,
         API_KEY_ACTIVE: conn.get(API_KEY_ACTIVE, activated),
         API_KEY_CONNECTED: _connection_connected_from_rest(conn),
     }
+    wg_endpoint = _first_nonempty_string(conn, _ENDPOINT_WG_KEYS)
+    if wg_endpoint is not None:
+        entry[API_KEY_WG_ENDPOINT] = wg_endpoint
+    remote_ip = _first_nonempty_string(conn, _ENDPOINT_REMOTE_KEYS)
+    if remote_ip is not None:
+        entry[API_KEY_REMOTE_IP] = remote_ip
+    return entry
 
 
 def extract_wireguard_connections_from_rest(

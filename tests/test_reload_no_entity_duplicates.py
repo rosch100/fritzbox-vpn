@@ -10,6 +10,7 @@ from custom_components.fritzbox_vpn.const import (
     STATUS_DISABLED,
     STATUS_ENABLED,
     UNIQUE_ID_SUFFIX_CONNECTED,
+    UNIQUE_ID_SUFFIX_ENDPOINT,
     UNIQUE_ID_SUFFIX_STATUS,
     UNIQUE_ID_SUFFIX_SWITCH,
     UNIQUE_ID_SUFFIX_UID,
@@ -68,6 +69,7 @@ async def test_reload_does_not_duplicate_entity_registry_entries(
             vpn_unique_id(connection_uid, UNIQUE_ID_SUFFIX_STATUS),
             vpn_unique_id(connection_uid, UNIQUE_ID_SUFFIX_UID),
             vpn_unique_id(connection_uid, UNIQUE_ID_SUFFIX_VPN_UID),
+            vpn_unique_id(connection_uid, UNIQUE_ID_SUFFIX_ENDPOINT),
         }
 
     def _assert_registry_entries(entries) -> None:
@@ -93,6 +95,10 @@ async def test_reload_does_not_duplicate_entity_registry_entries(
             assert unique_id_to_entity_id[
                 vpn_unique_id(connection_uid, UNIQUE_ID_SUFFIX_VPN_UID)
             ].endswith("_vpn_uid")
+
+            assert unique_id_to_entity_id[
+                vpn_unique_id(connection_uid, UNIQUE_ID_SUFFIX_ENDPOINT)
+            ].endswith("_endpoint")
 
             switch_entity_id = unique_id_to_entity_id[
                 vpn_unique_id(connection_uid, UNIQUE_ID_SUFFIX_SWITCH)

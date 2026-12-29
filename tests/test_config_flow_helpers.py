@@ -80,6 +80,17 @@ def test_unique_id_suffix_from_entity_unique_id() -> None:
         unique_id_suffix_from_entity_unique_id(f"{UNIQUE_ID_PREFIX}{uid}_vpn_uid")
         == "vpn_uid"
     )
+    assert (
+        unique_id_suffix_from_entity_unique_id(f"{UNIQUE_ID_PREFIX}{uid}_endpoint")
+        == "endpoint"
+    )
+    assert (
+        unique_id_suffix_from_entity_unique_id(f"{UNIQUE_ID_PREFIX}{uid}_provider")
+        == "provider"
+    )
+    assert (
+        connection_uid_from_entity_unique_id(f"{UNIQUE_ID_PREFIX}{uid}_endpoint") == uid
+    )
     assert unique_id_suffix_from_entity_unique_id("other") is None
 
 

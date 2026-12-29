@@ -4,6 +4,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from custom_components.fritzbox_vpn import binary_sensor, sensor, switch
+from custom_components.fritzbox_vpn.const import CONF_WHOIS_LOOKUP
 from custom_components.fritzbox_vpn.coordinator import FritzBoxVPNCoordinator
 from custom_components.fritzbox_vpn.models import FritzboxVpnRuntimeData
 from homeassistant.config_entries import ConfigEntryState
@@ -33,7 +34,7 @@ async def test_switch_platform_setup(
 async def test_sensor_platform_setup(
     hass: HomeAssistant, coordinator_with_data, mock_config_entry: MockConfigEntry
 ) -> None:
-    """Sensor platform creates status and UID sensors per VPN."""
+    """Sensor platform creates status, UID, and endpoint sensors per VPN."""
     added: list = []
 
     await sensor.async_setup_entry(
@@ -42,7 +43,44 @@ async def test_sensor_platform_setup(
         lambda entities, **kwargs: added.extend(entities),
     )
 
-    assert len(added) == len(MOCK_VPN_CONNECTIONS) * 3
+    assert len(added) == len(MOCK_VPN_CONNECTIONS) * 4
+    assert not any(
+        getattr(entity, "translation_key", None) == "provider" for entity in added
+    )
+
+
+@pytest.mark.asyncio
+async def test_sensor_platform_setup_with_whois_enabled(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """With whois_lookup on, each VPN also gets a provider sensor."""
+    mock_config_entry.add_to_hass(hass)
+    coordinator = FritzBoxVPNCoordinator(
+        hass,
+        mock_config_entry.data,
+        {CONF_WHOIS_LOOKUP: True},
+        mock_config_entry.entry_id,
+    )
+    coordinator.async_set_updated_data(MOCK_VPN_CONNECTIONS)
+    mock_config_entry.runtime_data = FritzboxVpnRuntimeData(
+        coordinator=coordinator, parent_device_id="parent-device"
+    )
+    mock_config_entry.mock_state(hass, ConfigEntryState.LOADED)
+
+    added: list = []
+    await sensor.async_setup_entry(
+        hass,
+        mock_config_entry,
+        lambda entities, **kwargs: added.extend(entities),
+    )
+
+    assert len(added) == len(MOCK_VPN_CONNECTIONS) * 5
+    providers = [
+        entity
+        for entity in added
+        if getattr(entity, "translation_key", None) == "provider"
+    ]
+    assert len(providers) == len(MOCK_VPN_CONNECTIONS)
 
 
 @pytest.mark.asyncio

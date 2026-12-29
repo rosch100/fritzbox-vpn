@@ -2,7 +2,12 @@
 
 from typing import Any
 
-from fritzboxvpn import API_KEY_ACTIVE, API_KEY_CONNECTED, API_KEY_NAME
+from fritzboxvpn import (
+    API_KEY_ACTIVE,
+    API_KEY_CONNECTED,
+    API_KEY_NAME,
+    connection_endpoint,
+)
 from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
@@ -47,6 +52,7 @@ async def async_get_config_entry_diagnostics(
                         API_KEY_NAME: conn.get(API_KEY_NAME),
                         API_KEY_ACTIVE: conn.get(API_KEY_ACTIVE),
                         API_KEY_CONNECTED: conn.get(API_KEY_CONNECTED),
+                        "endpoint": connection_endpoint(conn),
                     }
                 )
 

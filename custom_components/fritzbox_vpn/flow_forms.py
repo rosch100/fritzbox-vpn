@@ -18,6 +18,7 @@ from .const import (
     AVAILABILITY_MODES,
     CONF_AVAILABILITY_MODE,
     CONF_UPDATE_INTERVAL,
+    CONF_WHOIS_LOOKUP,
     DEFAULT_AVAILABILITY_MODE,
     DEFAULT_HOST,
     DEFAULT_UPDATE_INTERVAL,
@@ -34,6 +35,7 @@ from .const import (
 )
 from .coordinator import normalize_update_interval
 from .fritzconnection_session import FritzConnectionVPNSession
+from .whois import resolve_whois_lookup
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -138,6 +140,7 @@ def configure_schema(
     default_availability_mode = normalize_availability_mode(
         current_options.get(CONF_AVAILABILITY_MODE, DEFAULT_AVAILABILITY_MODE)
     )
+    default_whois_lookup = resolve_whois_lookup(current_data, current_options)
     return vol.Schema(
         {
             vol.Required(CONF_HOST, default=host_default): str,
@@ -158,6 +161,7 @@ def configure_schema(
                     mode=selector.SelectSelectorMode.DROPDOWN,
                 )
             ),
+            vol.Required(CONF_WHOIS_LOOKUP, default=default_whois_lookup): bool,
         }
     )
 
@@ -218,6 +222,7 @@ def config_and_options_from_configure_input(
         CONF_AVAILABILITY_MODE: normalize_availability_mode(
             user_input.get(CONF_AVAILABILITY_MODE, DEFAULT_AVAILABILITY_MODE)
         ),
+        CONF_WHOIS_LOOKUP: user_input.get(CONF_WHOIS_LOOKUP) is True,
     }
     return config_data, options_data
 

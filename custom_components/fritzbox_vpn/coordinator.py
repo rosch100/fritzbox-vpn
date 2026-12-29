@@ -9,14 +9,17 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
 
+from aiohttp import ClientSession
 from fritzboxvpn import (
     API_KEY_ACTIVE,
     API_KEY_CONNECTED,
     API_KEY_NAME,
+    connection_endpoint,
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -58,6 +61,13 @@ from .entity_registry import (
 )
 from .fritzconnection_session import FritzConnectionVPNSession
 from .uid_identity import name_bijection_uid_remap
+from .whois import (
+    API_KEY_PROVIDER_NAME,
+    async_fetch_provider_name,
+    async_resolve_global_ips,
+    endpoint_host,
+    resolve_whois_lookup,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -133,6 +143,10 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
         update_interval_seconds = _resolve_update_interval_seconds(config, options)
         self._update_interval_seconds = update_interval_seconds
         self._availability_mode = resolve_availability_mode(config, options)
+        # Opt-in only (default False): no public RDAP traffic unless the
+        # user explicitly enabled whois_lookup in the options.
+        self._whois_lookup_enabled = resolve_whois_lookup(config, options)
+        self._provider_cache: dict[str, str | None] = {}
         self._consecutive_poll_failures = 0
         self._last_successful_poll: datetime | None = None
         self._availability_stale_logged = False
@@ -168,6 +182,11 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
     def availability_mode(self) -> str:
         """Configured entity availability mode for this entry."""
         return self._availability_mode
+
+    @property
+    def whois_lookup_enabled(self) -> bool:
+        """True only when the user explicitly enabled the RDAP lookup."""
+        return self._whois_lookup_enabled
 
     @property
     def consecutive_poll_failures(self) -> int:
@@ -224,6 +243,86 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
         if not active:
             return STATUS_DISABLED
         return STATUS_CONNECTED if connected else STATUS_ENABLED
+
+    def get_vpn_provider(self, connection_uid: str) -> str | None:
+        """Provider name from the opt-in RDAP lookup, or None if not looked up."""
+        resolved = self.resolve_connection_uid(connection_uid)
+        if not self.data or resolved not in self.data:
+            return None
+        provider = self.data[resolved].get(API_KEY_PROVIDER_NAME)
+        if isinstance(provider, str) and provider:
+            return provider
+        return None
+
+    async def _async_lookup_provider(
+        self, session: ClientSession, host: str
+    ) -> str | None:
+        """First provider name across the host's global IPs (may raise)."""
+        ips = await async_resolve_global_ips(self.hass, host)
+        for ip in ips:
+            name = await async_fetch_provider_name(session, ip)
+            if name:
+                return name
+        return None
+
+    async def _async_enrich_provider_name(
+        self, session: ClientSession, conn: dict[str, Any], host: str | None
+    ) -> None:
+        """Set provider_name on conn from cache or a fresh RDAP lookup.
+
+        Only definitive results are cached; lookup exceptions propagate to
+        the per-connection guard in _async_enrich_provider_names.
+        """
+        provider: str | None = None
+        if host is not None:
+            if host in self._provider_cache:
+                provider = self._provider_cache[host]
+            else:
+                provider = await self._async_lookup_provider(session, host)
+                self._provider_cache[host] = provider
+        if provider:
+            conn[API_KEY_PROVIDER_NAME] = provider
+        else:
+            conn.pop(API_KEY_PROVIDER_NAME, None)
+
+    async def _async_enrich_provider_names(self, connections: dict[str, Any]) -> None:
+        """Enrich connections with provider names when whois_lookup is on.
+
+        Per-connection isolation: a lookup failure (expected or not) must
+        never turn a successful FritzBox poll into UpdateFailed/recovery.
+        A host that failed in this run is not retried for further
+        connections of the same poll (retry happens on the next poll).
+        """
+        if not self._whois_lookup_enabled:
+            return
+        try:
+            session = async_get_clientsession(self.hass)
+        except Exception as err:  # isolation is the contract here
+            _LOGGER.warning(
+                "Provider lookup unavailable (%s: %s)", type(err).__name__, err
+            )
+            return
+        failed_hosts: set[str] = set()
+        for conn in connections.values():
+            if not isinstance(conn, dict):
+                continue
+            endpoint = connection_endpoint(conn)
+            host = endpoint_host(endpoint) if endpoint is not None else None
+            if host is not None and host in failed_hosts:
+                conn.pop(API_KEY_PROVIDER_NAME, None)
+                continue
+            try:
+                await self._async_enrich_provider_name(session, conn, host)
+            except Exception as err:  # isolation is the contract here
+                if host is not None:
+                    failed_hosts.add(host)
+                conn.pop(API_KEY_PROVIDER_NAME, None)
+                _LOGGER.warning(
+                    "Provider lookup failed for endpoint %s (%s: %s)",
+                    endpoint,
+                    type(err).__name__,
+                    err,
+                )
 
     def _is_auth_error(self, error: Exception) -> bool:
         """True if error message indicates credential/authentication failure."""
@@ -510,6 +609,8 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
                         "VPN list empty while recovering after connectivity outage",
                         retry_after=RETRY_AFTER_SECONDS,
                     )
+
+            await self._async_enrich_provider_names(connections)
 
             current_uids = set(connections.keys())
             self._seed_registry_identity(connections)
