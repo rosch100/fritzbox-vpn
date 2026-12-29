@@ -2,11 +2,11 @@
 
 [🇩🇪 Deutsch](README.de.md) | [🇬🇧 English](README.md)
 
-Diese Integration ermöglicht die Steuerung von WireGuard VPN-Verbindungen auf einer AVM Fritz!Box direkt über Home Assistant.
+Diese Integration ermöglicht die Steuerung von WireGuard VPN-Verbindungen und unterstützter IPSec-Benutzer-VPN-Verbindungen auf einer AVM Fritz!Box direkt über Home Assistant.
 
 ## Features
 
-- Automatische Erkennung aller WireGuard VPN-Verbindungen
+- Automatische Erkennung von WireGuard und unterstützten IPSec-Benutzer-VPN-Verbindungen
 - Ein-/Ausschalten von VPN-Verbindungen über Switch Entities
 - Einfache Konfiguration über die Home Assistant UI
 - Unterstützung mehrerer VPN-Verbindungen
@@ -17,7 +17,7 @@ Diese Integration ermöglicht die Steuerung von WireGuard VPN-Verbindungen auf e
 
 ## Installation
 
-Es wird **Home Assistant 2026.1.0** oder neuer benötigt.
+Es wird **Home Assistant 2026.8.2** oder neuer benötigt.
 
 1. Öffne den Marketplace (HACS) in Home Assistant
 2. Geh zu Integrations
@@ -58,7 +58,7 @@ Beta-Releases erscheinen als GitHub-Vorabversionen (Tags wie `v0.10.0b1`).
    - Passwort: dein FritzBox Passwort
 4. Klicke auf Absenden
 
-Die Integration erkennt automatisch alle WireGuard VPN-Verbindungen auf deiner FritzBox und erstellt für jede eine Switch Entity.
+Die Integration erkennt WireGuard VPN-Verbindungen und IPSec-Benutzer-VPN-Verbindungen, die die FRITZ!OS-VPN-REST-API bereitstellt, und erstellt für jede eine Switch Entity. Ist der REST-Endpunkt nicht verfügbar (Firmware älter als 8.40, getestet ab 8.25), fällt das Auflisten der WireGuard-Verbindungen mit einer Warnung im Log auf die Legacy-API zurück; IPSec-Benutzerverbindungen erfordern den REST-Endpunkt, und auch das Schalten nutzt den REST-Endpunkt.
 
 ### Update-Intervall konfigurieren
 
@@ -235,6 +235,7 @@ Unter **Einstellungen → Geräte & Dienste → Fritz!Box VPN → ⋮ → Diagno
 ## Voraussetzungen
 
 - AVM FritzBox mit WireGuard VPN-Unterstützung
+- FRITZ!OS 8.25 oder neuer (getestet); der volle IPSec-/REST-Support erfordert FRITZ!OS 8.40 oder neuer
 - FritzBox Firmware mit aktiviertem WireGuard
 - Benutzer mit entsprechenden Berechtigungen auf der FritzBox
 - **TR-064 muss aktiviert sein** in den FritzBox-Einstellungen (erforderlich für API-Zugriff)

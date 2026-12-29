@@ -2,11 +2,11 @@
 
 [🇩🇪 Deutsch](README.de.md) | [🇬🇧 English](README.md)
 
-This integration allows you to control WireGuard VPN connections on an AVM Fritz!Box directly through Home Assistant.
+This integration allows you to control WireGuard VPN connections and supported IPSec user VPN connections on an AVM Fritz!Box directly through Home Assistant.
 
 ## Features
 
-- Automatic detection of all WireGuard VPN connections
+- Automatic detection of WireGuard and supported IPSec user VPN connections
 - Turn VPN connections on/off via Switch entities
 - Easy configuration through the Home Assistant UI
 - Support for multiple VPN connections
@@ -17,7 +17,7 @@ This integration allows you to control WireGuard VPN connections on an AVM Fritz
 
 ## Installation
 
-Requires **Home Assistant 2026.1.0** or newer.
+Requires **Home Assistant 2026.8.2** or newer.
 
 1. Open the Marketplace (HACS) in Home Assistant
 2. Go to Integrations
@@ -58,7 +58,7 @@ Beta releases are published as GitHub Pre-releases (tags like `v0.10.0b1`).
    - Password: Your FritzBox password
 4. Click Submit
 
-The integration automatically detects all WireGuard VPN connections on your FritzBox and creates a Switch entity for each one.
+The integration detects WireGuard VPN connections and IPSec user VPN connections exposed by the FRITZ!OS VPN REST API, and creates a switch entity for each. Where the REST endpoint is unavailable (firmware older than 8.40, tested from 8.25), WireGuard listing falls back to the legacy API with a warning in the log; IPSec user connections require the REST endpoint, and switching uses the REST endpoint as well.
 
 ### Update Interval Configuration
 
@@ -235,6 +235,7 @@ Under **Settings → Devices & Services → Fritz!Box VPN → ⋮ → Download d
 ## Requirements
 
 - AVM FritzBox with WireGuard VPN support
+- FRITZ!OS 8.25 or newer (tested); full IPSec/REST support requires FRITZ!OS 8.40 or newer
 - FritzBox firmware with WireGuard enabled
 - User with appropriate permissions on the FritzBox
 - **TR-064 must be enabled** in the FritzBox settings (required for API access)

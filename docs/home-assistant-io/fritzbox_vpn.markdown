@@ -1,6 +1,6 @@
 ---
 title: Fritz!Box VPN
-description: Control WireGuard VPN connections on AVM FRITZ!Box routers from Home Assistant.
+description: Control WireGuard and supported IPSec user VPN connections on AVM FRITZ!Box routers from Home Assistant.
 ha_category:
   - Binary sensor
   - Sensor
@@ -26,7 +26,7 @@ related:
     title: Enabling or disabling entities
 ---
 
-The **Fritz!Box VPN** {% term integration %} controls **WireGuard VPN** connections configured on an [AVM FRITZ!Box](https://en.fritz.com/products/fritzbox/) router. Each VPN connection appears as its own device with a switch, status sensors, and a connectivity binary sensor.
+The **Fritz!Box VPN** {% term integration %} controls **WireGuard VPN** connections and, where the FRITZ!OS VPN REST API exposes them, **IPSec user VPN** connections configured on an [AVM FRITZ!Box](https://en.fritz.com/products/fritzbox/) router. Each VPN connection appears as its own device with a switch, status sensors, and a connectivity binary sensor.
 
 {% important %}
 **TR-064** (_Permit access for apps_) must be enabled on the FRITZ!Box under **Home Network** > **Network** > **Network settings** > **Access Settings in the Home Network**. Without TR-064, login to the web UI API fails.
@@ -36,12 +36,12 @@ The **Fritz!Box VPN** {% term integration %} controls **WireGuard VPN** connecti
 
 ## Supported devices
 
-- **FRITZ!Box routers** with **WireGuard VPN** support in Fritz!OS (for example FRITZ!Box 7590, 7530 AX, 6690, 4060 when WireGuard is available in the web UI)
+- **FRITZ!Box routers** with **WireGuard VPN** support in Fritz!OS (for example FRITZ!Box 7590, 7530 AX, 6690, 4060 when WireGuard is available in the web UI; tested from FRITZ!OS 8.25, full IPSec/REST support from 8.40)
 - **FRITZ!Repeater** and other non-router FRITZ! products are **not** discovered by this integration (only FRITZ!Box routers)
 
 ## Known limitations
 
-- **WireGuard only** — IPsec or OpenVPN connections configured on the FRITZ!Box are not exposed by the API used here
+- **Full IPSec support requires FRITZ!OS 8.40** — IPSec user connections are exposed via the VPN REST API (8.40+). On older firmware (tested from 8.25), WireGuard listing falls back to the legacy API with a warning in the log, and switching uses the REST endpoint. Site-to-site IPSec and OpenVPN connections are not exposed
 - One config entry per FRITZ!Box router (unique by device UUID or host)
 
 ## Prerequisites

@@ -1,5 +1,6 @@
 """Integration-style tests for FritzBoxVPNSession HTTP flows."""
 
+import logging
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -262,6 +263,100 @@ async def test_session_fritzos_840_rest_listing_after_data_lua_miss() -> None:
     headers = rest_gets[0][2].get("headers") or {}
     assert headers.get(hdrs.AUTHORIZATION) == f"{AUTH_HEADER_PREFIX}deadbeef"
     assert headers.get(HEADER_CLIENT_NAME) == HEADER_VALUE_CLIENT_NAME
+
+
+@pytest.mark.asyncio
+async def test_ipsec_rest_listing_and_toggle() -> None:
+    """Read, switch and verify an IPSec user connection through the REST API."""
+    enabled = {
+        "connection": [
+            {"UID": "phone", "name": "Phone", "access_type": "2", "activated": "1"}
+        ]
+    }
+    disabled = {
+        "connection": [
+            {"UID": "phone", "name": "Phone", "access_type": "2", "activated": "0"}
+        ]
+    }
+    http = QueuedAiohttpSession(
+        [
+            *_login_sequence(),
+            json_response(enabled),
+            MockAiohttpResponse(200, text="ok"),
+            json_response(disabled),
+        ]
+    )
+    fb = FritzBoxVPNSession(
+        http, MOCK_HOST, MOCK_USERNAME, MOCK_PASSWORD, include_ipsec=True
+    )
+    with patch("fritzboxvpn.session.asyncio.sleep", new=AsyncMock()):
+        assert await fb.async_toggle_vpn("phone", False) is True
+    puts = [(url, kwargs) for method, url, kwargs in http.requests if method == "PUT"]
+    assert len(puts) == 1
+    assert puts[0][0].endswith("/connection/phone")
+    assert puts[0][1]["json"] == {"activated": "0"}
+
+
+@pytest.mark.asyncio
+async def test_wireguard_toggle_keeps_int_body_in_ipsec_mode() -> None:
+    """WireGuard switching keeps the proven integer body even with IPSec on."""
+    enabled = {
+        "connection": [
+            {"UID": "office", "name": "Office", "access_type": "4", "activated": "1"}
+        ]
+    }
+    disabled = {
+        "connection": [
+            {"UID": "office", "name": "Office", "access_type": "4", "activated": "0"}
+        ]
+    }
+    http = QueuedAiohttpSession(
+        [
+            *_login_sequence(),
+            json_response(enabled),
+            MockAiohttpResponse(200, text="ok"),
+            json_response(disabled),
+        ]
+    )
+    fb = FritzBoxVPNSession(
+        http, MOCK_HOST, MOCK_USERNAME, MOCK_PASSWORD, include_ipsec=True
+    )
+    with patch("fritzboxvpn.session.asyncio.sleep", new=AsyncMock()):
+        assert await fb.async_toggle_vpn("office", False) is True
+    puts = [(url, kwargs) for method, url, kwargs in http.requests if method == "PUT"]
+    assert len(puts) == 1
+    assert puts[0][1]["json"] == {"activated": 0}
+    assert type(puts[0][1]["json"]["activated"]) is int
+
+
+@pytest.mark.asyncio
+async def test_ipsec_mode_falls_back_to_wireguard_on_older_firmware(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Legacy firmware without the REST endpoint retains WireGuard support.
+
+    The fallback must be explicit: REST is probed first (404), then the
+    legacy listing is used with a warning instead of silently hiding that
+    IPSec user connections are unavailable.
+    """
+    http = QueuedAiohttpSession(
+        [
+            *_login_sequence(),
+            MockAiohttpResponse(404),
+            json_response(MOCK_DATA_LUA_JSON),
+        ]
+    )
+    fb = FritzBoxVPNSession(
+        http, MOCK_HOST, MOCK_USERNAME, MOCK_PASSWORD, include_ipsec=True
+    )
+    with caplog.at_level(logging.WARNING, logger="fritzboxvpn.session"):
+        assert "conn-abc" in await fb.async_get_vpn_connections()
+    assert "using legacy WireGuard listing" in caplog.text
+    # REST (GET .../vpn) is probed before the legacy data.lua POST.
+    urls = [url for _, url, _ in http.requests]
+    assert urls.index(next(u for u in urls if u.endswith("/vpn"))) < urls.index(
+        next(u for u in urls if "data.lua" in u)
+    )
 
 
 @pytest.mark.asyncio

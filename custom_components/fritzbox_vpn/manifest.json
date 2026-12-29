@@ -23,7 +23,7 @@
   ],
   "quality_scale": "gold",
   "requirements": [
-    "fritzboxvpn==1.0.5",
+    "fritzboxvpn==1.1.0",
     "fritzconnection>=1.15.1"
   ],
   "ssdp": [
@@ -31,5 +31,5 @@
       "st": "urn:schemas-upnp-org:device:fritzbox:1"
     }
   ],
-  "version": "1.2.11b4"
+  "version": "1.2.11b5"
 }

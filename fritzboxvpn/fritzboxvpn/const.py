@@ -26,13 +26,15 @@ API_KEY_REMOTE_IP_REST = "remote_ip"
 API_KEY_REMOTE_IP_ALT = "remoteIP"
 API_KEY_ENDPOINT = "endpoint"
 ACCESS_TYPE_WIREGUARD = "4"
+ACCESS_TYPE_IPSEC_USER = "2"
 WIREGUARD_STATE_READY = "ready"
 WIREGUARD_STATE_NOT_ACTIVE = "not active"
 HEADER_CLIENT_NAME = "Client-Name"
 HEADER_VALUE_CLIENT_NAME = "WebGUI"
 LISTING_MODE_DATA_LUA = "data_lua"
 LISTING_MODE_REST = "rest"
-# Prefer legacy data.lua, then FRITZ!OS 8.40+ REST listing.
+# WireGuard-only listing: prefer legacy data.lua, then FRITZ!OS 8.40+ REST.
+# IPSec mode probes REST first and falls back to data.lua with a warning.
 LISTING_PROBE_ORDER = (LISTING_MODE_DATA_LUA, LISTING_MODE_REST)
 
 DEFAULT_TIMEOUT = 10

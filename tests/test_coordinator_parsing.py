@@ -5,6 +5,7 @@ import logging
 from custom_components.fritzbox_vpn.coordinator import _resolve_update_interval_seconds
 from fritzboxvpn import FritzBoxVPNSession, connection_endpoint
 from fritzboxvpn.const import (
+    API_KEY_ACCESS_TYPE,
     API_KEY_ACTIVE,
     API_KEY_CONNECTED,
     API_KEY_ENDPOINT,
@@ -54,6 +55,29 @@ def test_extract_wireguard_connections_from_rest_fritzos_840() -> None:
     assert connections["conn-def"][API_KEY_ACTIVE] is False
     assert connections["conn-def"][API_KEY_CONNECTED] is False
     assert "ipsec-1" not in connections
+
+
+def test_rest_listing_includes_ipsec_user_only_when_requested() -> None:
+    """Recognize FRITZ!OS IPSec user connections without exposing other types."""
+    payload = {
+        "connection": [
+            {
+                "UID": "ipsec-user",
+                "name": "Phone",
+                "activated": "1",
+                "access_type": "2",
+                "state": "ready",
+            },
+            {"UID": "other", "name": "Other", "activated": "1", "access_type": "9"},
+        ]
+    }
+    assert extract_wireguard_connections_from_rest(payload) == []
+    rows = extract_wireguard_connections_from_rest(payload, include_ipsec=True)
+    assert set(normalize_box_connections(rows)) == {"ipsec-user"}
+    ipsec_user = normalize_box_connections(rows)["ipsec-user"]
+    assert ipsec_user[API_KEY_ACTIVE] is True
+    assert ipsec_user[API_KEY_CONNECTED] is True
+    assert ipsec_user[API_KEY_ACCESS_TYPE] == "2"
 
 
 def test_rest_not_active_overrides_stale_connected_since() -> None:
