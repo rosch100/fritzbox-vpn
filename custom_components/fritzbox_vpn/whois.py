@@ -15,7 +15,9 @@ import ipaddress
 import json
 import logging
 import socket
+import threading
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -34,12 +36,15 @@ RDAP_BOOTSTRAP_URLS = {
 RDAP_TIMEOUT_SECONDS = 5
 DNS_TIMEOUT_SECONDS = 3
 ENRICHMENT_TIMEOUT_SECONDS = 10
+DNS_MAX_IN_FLIGHT = 4
+_DNS_EXECUTOR_WORKERS = 2
 RDAP_HTTP_OK = 200
 RDAP_HTTP_NOT_FOUND = 404
 _BootstrapServices = list[
     tuple[tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...], str]
 ]
 _BOOTSTRAP_SERVICES: dict[int, _BootstrapServices] = {}
+_DNS_IN_FLIGHT: dict[str, asyncio.Future[list[str]]] = {}
 
 
 def resolve_whois_lookup(
@@ -161,6 +166,41 @@ def _resolve_host_ips(host: str) -> list[str]:
     return ips
 
 
+def _create_dns_executor() -> ThreadPoolExecutor:
+    """Bounded DNS pool, started once at import; never the HA executor.
+
+    A wait timeout cannot stop a running getaddrinfo thread, so a
+    small dedicated pool bounds how many blocked resolver jobs can
+    pile up across polls. Both workers are started eagerly so the
+    pool never spawns threads in the middle of a poll.
+    """
+    executor = ThreadPoolExecutor(
+        max_workers=_DNS_EXECUTOR_WORKERS,
+        thread_name_prefix="fritzbox-whois-dns",
+    )
+    release = threading.Event()
+    warmups = [executor.submit(release.wait) for _ in range(_DNS_EXECUTOR_WORKERS)]
+    release.set()
+    for warmup in warmups:
+        warmup.result()
+    return executor
+
+
+_DNS_EXECUTOR = _create_dns_executor()
+
+
+def _finish_dns_job(future: asyncio.Future[list[str]], host: str) -> None:
+    """Release the in-flight slot once the resolver job actually ends.
+
+    Also retrieves the result so a job whose waiters all timed out
+    does not surface as an unretrieved future exception.
+    """
+    if _DNS_IN_FLIGHT.get(host) is future:
+        del _DNS_IN_FLIGHT[host]
+    if not future.cancelled():
+        future.exception()
+
+
 async def async_resolve_global_ips(hass: HomeAssistant, host: str) -> list[str]:
     """Global IPs for host; DNS errors propagate (callers must not cache)."""
     try:
@@ -170,9 +210,18 @@ async def async_resolve_global_ips(hass: HomeAssistant, host: str) -> list[str]:
     if ip is not None:
         return [str(ip)] if ip.is_global else []
 
+    loop = asyncio.get_running_loop()
+    future = _DNS_IN_FLIGHT.get(host)
+    if future is None:
+        if len(_DNS_IN_FLIGHT) >= DNS_MAX_IN_FLIGHT:
+            raise RuntimeError("DNS resolver busy; retry next poll")
+        future = loop.run_in_executor(_DNS_EXECUTOR, _resolve_host_ips, host)
+        _DNS_IN_FLIGHT[host] = future
+        future.add_done_callback(lambda done, h=host: _finish_dns_job(done, h))
+    # Shielded: the wait timeout must not free the in-flight slot early;
+    # the slot is released only when the resolver job actually ends.
     resolved = await asyncio.wait_for(
-        hass.async_add_executor_job(_resolve_host_ips, host),
-        timeout=DNS_TIMEOUT_SECONDS,
+        asyncio.shield(future), timeout=DNS_TIMEOUT_SECONDS
     )
     result: list[str] = []
     for text in resolved:

@@ -3,8 +3,8 @@
 import asyncio
 import ipaddress
 import socket
+import threading
 import time
-from collections.abc import Coroutine
 from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, call, patch
@@ -389,15 +389,62 @@ async def test_resolve_global_ips_skips_non_ip_results(hass: HomeAssistant) -> N
 
 
 @pytest.mark.asyncio
-async def test_resolve_global_ips_dns_timeout_propagates(hass: HomeAssistant) -> None:
-    """A hanging resolver is bounded by the RDAP timeout (not cached)."""
+async def test_resolve_global_ips_reuses_in_flight_job(hass: HomeAssistant) -> None:
+    """Concurrent resolves for one host share the single running DNS job."""
+    gate = threading.Event()
+    calls: list[str] = []
 
-    def slow_job(*_args: object) -> Coroutine:
-        return asyncio.sleep(0.3)
+    def _blocked(host: str) -> list[str]:
+        calls.append(host)
+        gate.wait(timeout=5)
+        return ["1.2.3.4"]
+
+    with patch.object(whois, "_resolve_host_ips", side_effect=_blocked):
+        first = asyncio.create_task(async_resolve_global_ips(hass, "vpn.example.com"))
+        second = asyncio.create_task(async_resolve_global_ips(hass, "vpn.example.com"))
+        await asyncio.sleep(0.1)
+        assert calls == ["vpn.example.com"]
+        assert len(whois._DNS_IN_FLIGHT) == 1
+        gate.set()
+        assert await first == ["1.2.3.4"]
+        assert await second == ["1.2.3.4"]
+    assert whois._DNS_IN_FLIGHT == {}
+
+
+@pytest.mark.asyncio
+async def test_resolve_global_ips_in_flight_cap(hass: HomeAssistant) -> None:
+    """Beyond the in-flight bound, resolves fail transiently (never cached)."""
+    gate = threading.Event()
+
+    def _blocked(host: str) -> list[str]:
+        gate.wait(timeout=5)
+        return ["1.2.3.4"]
+
+    with patch.object(whois, "_resolve_host_ips", side_effect=_blocked):
+        tasks = [
+            asyncio.create_task(async_resolve_global_ips(hass, f"h{index}.example.com"))
+            for index in range(whois.DNS_MAX_IN_FLIGHT)
+        ]
+        await asyncio.sleep(0.1)
+        with pytest.raises(RuntimeError, match="resolver busy"):
+            await async_resolve_global_ips(hass, "extra.example.com")
+        gate.set()
+        results = await asyncio.gather(*tasks)
+    assert results == [["1.2.3.4"]] * whois.DNS_MAX_IN_FLIGHT
+    assert whois._DNS_IN_FLIGHT == {}
+
+
+@pytest.mark.asyncio
+async def test_resolve_global_ips_dns_timeout_propagates(hass: HomeAssistant) -> None:
+    """A hanging resolver is bounded by the DNS timeout (not cached)."""
+
+    def _slow(host: str) -> list[str]:
+        time.sleep(0.3)
+        return ["1.2.3.4"]
 
     with (
         patch.object(whois, "DNS_TIMEOUT_SECONDS", 0.01),
-        patch.object(hass, "async_add_executor_job", side_effect=slow_job),
+        patch.object(whois, "_resolve_host_ips", side_effect=_slow),
     ):
         with pytest.raises(TimeoutError):
             await async_resolve_global_ips(hass, "slow.example.com")
