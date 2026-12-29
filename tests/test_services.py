@@ -78,6 +78,7 @@ async def test_services_registered_once(
     mock_config_entry.add_to_hass(hass)
     mock_coordinator = AsyncMock()
     mock_coordinator.data = MOCK_VPN_CONNECTIONS
+    mock_coordinator.box_info = {}
     mock_coordinator.async_config_entry_first_refresh = AsyncMock()
     mock_coordinator.fritz_session = AsyncMock()
     mock_coordinator.fritz_session.async_close = AsyncMock()

@@ -36,6 +36,7 @@ def _make_fake_coordinator(hass) -> MagicMock:
     coordinator = MagicMock()
     coordinator.hass = hass
     coordinator.data = dict(MOCK_VPN_CONNECTIONS)
+    coordinator.box_info = {}
     coordinator.last_update_success = True
 
     coordinator.async_request_refresh = AsyncMock()
