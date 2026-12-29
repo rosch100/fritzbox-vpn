@@ -19,7 +19,7 @@ This integration allows you to control WireGuard VPN connections on an AVM Fritz
 
 Requires **Home Assistant 2026.1.0** or newer.
 
-1. Open HACS in Home Assistant
+1. Open the Marketplace (HACS) in Home Assistant
 2. Go to Integrations
 3. Search for "Fritz!Box VPN" and install it
 4. Restart Home Assistant

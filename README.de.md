@@ -19,7 +19,7 @@ Diese Integration ermöglicht die Steuerung von WireGuard VPN-Verbindungen auf e
 
 Es wird **Home Assistant 2026.1.0** oder neuer benötigt.
 
-1. Öffne HACS in Home Assistant
+1. Öffne den Marketplace (HACS) in Home Assistant
 2. Geh zu Integrations
 3. Such nach "Fritz!Box VPN" und installiere es
 4. Starte Home Assistant neu

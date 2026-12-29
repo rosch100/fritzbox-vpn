@@ -17,9 +17,10 @@ from fritzboxvpn import (
     API_KEY_NAME,
     connection_endpoint,
 )
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -141,6 +142,7 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
         options: dict[str, Any] | None = None,
         entry_id: str | None = None,
         on_orphaned_removed: Callable[[str, set[str]], None] | None = None,
+        config_entry: ConfigEntry | None = None,
     ):
         update_interval_seconds = _resolve_update_interval_seconds(config, options)
         self._update_interval_seconds = update_interval_seconds
@@ -153,11 +155,17 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
         self._last_successful_poll: datetime | None = None
         self._availability_stale_logged = False
 
+        super_kwargs: dict[str, Any] = {}
+        if config_entry is not None:
+            # Explicit entry: ConfigEntryAuthFailed handling in the base
+            # class relies on it (instead of the setup context variable).
+            super_kwargs["config_entry"] = config_entry
         super().__init__(
             hass,
             _LOGGER,
             name=DOMAIN,
             update_interval=timedelta(seconds=update_interval_seconds),
+            **super_kwargs,
         )
         self.fritz_session = FritzConnectionVPNSession(
             hass,
@@ -672,8 +680,12 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
         except (ConnectionError, ValueError) as err:
             self._prepare_session_for_retry(err)
             if self._is_auth_error(err):
-                self._schedule_reauth()
-                raise UpdateFailed(f"Error fetching VPN data: {err}") from err
+                # Flag first: entities_trusted() short-circuits to
+                # unavailable immediately while HA drives the reauth flow.
+                self._reauth_scheduled = True
+                raise ConfigEntryAuthFailed(
+                    f"Authentication failed for {NAME_FRITZBOX}: {err}"
+                ) from err
             self._arm_recovery()
             self._note_poll_failure()
             raise UpdateFailed(
@@ -691,9 +703,11 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
         except Exception as err:
             self._prepare_session_for_retry(err)
             if self._is_auth_error(err):
-                self._schedule_reauth()
-                raise UpdateFailed(
-                    f"Unexpected error fetching VPN data: {err}"
+                # Flag first: entities_trusted() short-circuits to
+                # unavailable immediately while HA drives the reauth flow.
+                self._reauth_scheduled = True
+                raise ConfigEntryAuthFailed(
+                    f"Authentication failed for {NAME_FRITZBOX}: {err}"
                 ) from err
             self._arm_recovery()
             _LOGGER.exception("Unexpected error fetching VPN data")

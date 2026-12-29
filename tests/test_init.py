@@ -77,6 +77,26 @@ async def test_setup_entry_auth_failed(
 
 
 @pytest.mark.asyncio
+async def test_setup_entry_auth_failed_propagates_from_coordinator(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """ConfigEntryAuthFailed from the first refresh propagates unchanged."""
+    mock_config_entry.add_to_hass(hass)
+
+    mock_coordinator = AsyncMock()
+    mock_coordinator.async_config_entry_first_refresh = AsyncMock(
+        side_effect=ConfigEntryAuthFailed("Authentication failed")
+    )
+
+    with patch(
+        "custom_components.fritzbox_vpn.FritzBoxVPNCoordinator",
+        return_value=mock_coordinator,
+    ):
+        with pytest.raises(ConfigEntryAuthFailed):
+            await async_setup_entry(hass, mock_config_entry)
+
+
+@pytest.mark.asyncio
 async def test_unload_entry(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry
 ) -> None:

@@ -220,6 +220,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: FritzboxVpnConfigEntry) 
         entry.options,
         entry.entry_id,
         on_orphaned_removed=_on_orphaned_removed,
+        config_entry=entry,
     )
 
     try:
@@ -228,6 +229,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: FritzboxVpnConfigEntry) 
             "Initial data refresh successful. Found %d VPN connections",
             len(coordinator.data) if coordinator.data else 0,
         )
+    except ConfigEntryAuthFailed:
+        # Canonical reauth path: the coordinator already raised this.
+        raise
     except Exception as err:
         err_lower = str(err).lower()
         if any(ind in err_lower for ind in ERROR_INDICATOR_AUTH):
