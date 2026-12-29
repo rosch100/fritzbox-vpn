@@ -7,10 +7,10 @@ Steuere WireGuard- und unterstützte IPSec-Benutzer-VPN-Verbindungen auf einer A
 ## Features
 
 - Automatische Erkennung von WireGuard- und IPSec-Benutzer-VPN-Verbindungen
-- Switch-Entities zum Ein-/Ausschalten
+- Schalter zum Ein-/Ausschalten von Verbindungen
 - SSDP/UPnP-Erkennung; Zugangsdaten aus Fritz!Box Tools werden übernommen, wenn vorhanden
 - Mehrere Verbindungen; konfigurierbares Update-Intervall (5 s–1 h, Standard 30 s)
-- Session-Caching (ein Login pro Ladevorgang — weniger Router-Zugangsbenachrichtigungen)
+- Anmeldung wird wiederverwendet (ein Login pro Ladevorgang — weniger Zugangsbenachrichtigungen des Routers)
 
 ## Installation
 
@@ -38,31 +38,33 @@ In HACS: Integrationskarte öffnen → **⋮ → Erneut herunterladen** → **Be
 1. **Einstellungen → Geräte & Dienste → Integration hinzufügen**
 2. Host (z. B. `192.168.178.1`), Benutzername und Passwort eingeben.
 
-Die Integration erkennt die Verbindungen der FRITZ!OS-VPN-REST-API (verifiziert auf FRITZ!OS 8.26 und 8.40) und erstellt je Verbindung einen Switch. Ist REST nicht verfügbar, fällt die WireGuard-Liste mit Warnung ins Log auf die Legacy-API zurück und IPSec-Verbindungen sind nicht verfügbar. Geschaltet wird per REST.
+Die Integration erkennt die Verbindungen der FRITZ!OS-VPN-REST-API (verifiziert auf FRITZ!OS 8.26 und 8.40) und erstellt je Verbindung einen Switch. Ist REST nicht verfügbar, kommen WireGuard-Verbindungen mit Warnung im Log von der Legacy-API; IPSec-Verbindungen sind dann nicht verfügbar. Geschaltet wird per REST.
 
 ### Update-Intervall
 
-Einstellbar unter **Konfigurieren** (5–3600 s, Standard 30 s). Fehlgeschlagene Abfragen wiederholen sich nach 60 s Backoff. Für weniger Reconnects/Last das Intervall erhöhen (z. B. 300 s).
+Einstellbar unter **Konfigurieren** (5–3600 s, Standard 30 s). Fehlgeschlagene Abfragen werden nach 60 s wiederholt. Für weniger Neuverbindungen und Routerlast das Intervall erhöhen (z. B. 300 s).
+
+Unter **Konfigurieren** lässt sich außerdem einstellen, wie sich Entitäten bei fehlgeschlagenen Abfragen verhalten: **Strikt** (sofort nicht verfügbar), **Graceful** (Standard — letzten Zustand bei kurzen Ausfällen behalten) oder **Persistent** (letzten Zustand behalten, bis die Anmeldung fehlschlägt oder die VPN weg ist).
 
 ### Fritz!Box-Reboot und Verbindungsausfälle
 
-Nach Reboot oder Ausfall ist kein manuelles Neu laden nötig. Entitäten können unavailable bleiben, solange die Box nicht erreichbar ist, und kommen dann von selbst zurück.
+Nach Reboot oder Ausfall ist kein manuelles Neuladen nötig. Mit dem Standard-Verfügbarkeitsmodus behalten Entitäten ihren letzten Zustand kurz bei und zeigen dann „nicht verfügbar“, solange die Box nicht erreichbar ist — und kommen danach von selbst zurück.
 
-- Der erste Fehlversuch startet ein Recovery-Fenster (mind. 180 s bei Standardeinstellungen, länger bei Intervall >60 s); weitere Fehler können es verlängern.
-- Solange es aktiv ist, gelten leere/unvollständige Listen nicht als Löschungen — keine verwaisten Entitäten oder `_2`-Duplikate.
-- Kommt die Box zurück und passen die Namen eindeutig (1:1), behalten Verbindungen ihre Geräte/Entitäten, auch wenn die Box neue UIDs vergeben hat.
-- Die Bereinigung läuft erst nach Fenster plus stabilen nicht-leeren Abfragen wieder; eine wirklich gelöschte VPN wird nach mehreren Fehlabfragen bestätigt. Bleibt die Liste leer, endet die Recovery nach etwa dem doppelten Mindestfenster.
+- Der erste Fehlversuch startet ein Wiederherstellungsfenster (mindestens 180 s bei Standardeinstellungen, länger bei Intervall >60 s); weitere Fehler können es verlängern.
+- Solange es aktiv ist, gelten leere oder unvollständige Listen nicht als Löschungen — keine verwaisten Entitäten oder `_2`-Duplikate.
+- Kommt die Box zurück und passen die Namen eindeutig (1:1), behalten Verbindungen ihre Geräte und Entitäten, auch wenn die Box neue UIDs vergeben hat.
+- Die Bereinigung läuft erst nach dem Fenster plus zwei stabilen, nicht leeren Abfragen wieder; eine wirklich gelöschte VPN ist nach drei aufeinanderfolgenden Fehlabfragen bestätigt. Bleibt die Liste leer, endet die Wiederherstellung nach dem doppelten Mindestfenster.
 
-Logzeilen wie „recovery window armed“ sind erwartet.
+Logzeilen wie „recovery window armed“ sind normal.
 
 ### Optionen und Dienste
 
 Unter **Konfigurieren**:
 
-- **Unavailable-Entitäten entfernen** — erscheint, wenn Entitäten gelöschte Verbindungen referenzieren; entfernt Entitäten und Geräte und lädt neu. Auch als Dienst `fritzbox_vpn.remove_unavailable_entities`.
-- **Entitäts-ID-Suffixe reparieren** — stellt ursprüngliche Entitäts-IDs nach `_2`/`_3`-Suffixen wieder her. Auch als Dienst `fritzbox_vpn.repair_entity_id_suffixes`.
+- **Nicht verfügbare Entitäten entfernen** — erscheint, wenn Entitäten gelöschte Verbindungen referenzieren; entfernt Entitäten und Geräte und lädt neu. Auch als Dienst `fritzbox_vpn.remove_unavailable_entities`.
+- **Entitäts-IDs reparieren** — stellt ursprüngliche Entitäts-IDs nach Suffixen `_2` bis `_4` wieder her. Auch als Dienst `fritzbox_vpn.repair_entity_id_suffixes`.
 
-Beide Dienste akzeptieren optional `config_entry_id` bei mehreren Einträgen.
+Ohne `config_entry_id` wirken beide Dienste auf alle Einträge.
 
 ### Sicherheit
 
@@ -85,7 +87,7 @@ Entitäts-IDs entstehen aus dem Verbindungsnamen in Kleinbuchstaben (Leerzeichen
 
 Der Anbieter-Sensor existiert nur mit aktivierter Option **„Endpunkt-Anbieter über öffentliches Whois/RDAP suchen“** (standardmäßig aus). Die aufgelöste Endpunkt-IP geht dann an den zuständigen regionalen RDAP-Server (Auswahl über die IANA-RDAP-Bootstrapdatei); Hostnamen werden vorher per DNS aufgelöst.
 
-Switch-Attribute: `name`, `uid`, `vpn_uid`, `active`, `connected`, `status`.
+Switch-Attribute: `name`, `uid`, `vpn_uid`, `active`, `connected`, `status` sowie `vpn_protocol`, wenn bekannt.
 
 ## Unterstützte Geräte
 
@@ -115,7 +117,7 @@ actions:
 
 ## Diagnose und Support
 
-Für Bugs oder Ideen ein [GitHub-Issue](https://github.com/rosch100/fritzbox-vpn/issues/new/choose) öffnen und die Diagnose-JSON anhängen (**⋮ → Diagnose herunterladen**: Host, Intervall, Namen/Status je Verbindung — ohne Passwörter; VPN-Namen bei Bedarf schwärzen). Nicht `home-assistant.log` anhängen.
+Für Bugs oder Ideen ein [GitHub-Issue](https://github.com/rosch100/fritzbox-vpn/issues/new/choose) öffnen und die Diagnose-JSON anhängen (**⋮ → Diagnose herunterladen**: Host, Intervall, Verfügbarkeitsmodus, Namen, Aktiv-/Verbunden-Status und Endpunkt-IP je Verbindung — ohne Passwörter; VPN-Namen und Endpunkt-IPs bei Bedarf schwärzen). Nicht `home-assistant.log` anhängen.
 
 Für Debug-Logging: auf der Integrationsseite **Enable debug logging** aktivieren, neu laden, Problem reproduzieren, wieder deaktivieren und einen redigierten Ausschnitt ins Issue einfügen.
 
@@ -126,9 +128,9 @@ Für Debug-Logging: auf der Integrationsseite **Enable debug logging** aktiviere
 | **Authentifizierung fehlgeschlagen** | Zugangsdaten; TR-064 aktiv; **Erneut anmelden**, wenn angeboten |
 | **Verbindung fehlgeschlagen** | IP/Hostname korrekt; HA erreicht die Fritz!Box; ggf. HTTP statt HTTPS |
 | **Keine VPN-Entitäten** | WireGuard-/IPSec-Verbindung auf der Fritz!Box eingerichtet; Integration neu laden |
-| **Entitäten unavailable nach Reboot** | 1–3 Min. nach Rückkehr der Box warten (bei größerem Intervall länger); nicht sofort neu laden — siehe [Reboot-Abschnitt](#fritzbox-reboot-und-verbindungsausfälle) |
-| **Entitäten unavailable (VPN gelöscht)** | **Unavailable-Entitäten entfernen** in den Optionen |
-| **Entitäts-IDs mit `_2`-Suffix** | Automatische Recovery abwarten oder **Entitäts-ID-Suffixe reparieren** |
+| **Entitäten nicht verfügbar nach Reboot** | 1–3 Min. nach Rückkehr der Box warten (bei größerem Intervall länger); nicht sofort neu laden — siehe [Reboot-Abschnitt](#fritzbox-reboot-und-verbindungsausfälle) |
+| **Entitäten nicht verfügbar (VPN gelöscht)** | **Nicht verfügbare Entitäten entfernen** in den Optionen |
+| **Entitäts-IDs mit `_2`-Suffix** | Automatische Wiederherstellung abwarten oder **Entitäts-IDs reparieren** |
 | **Log: Fritzconnection WireGuard support unavailable** | Nur Info — die Integration nutzt den Web-API-Pfad. Kein Fehler |
 
 ## Deinstallation

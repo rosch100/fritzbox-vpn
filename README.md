@@ -38,20 +38,22 @@ In HACS: open the integration card → **⋮ → Redownload** → enable **Show 
 1. **Settings → Devices & Services → Add Integration**
 2. Enter host (e.g. `192.168.178.1`), username, and password.
 
-The integration detects the connections exposed by the FRITZ!OS VPN REST API (verified on FRITZ!OS 8.26 and 8.40) and creates a switch per connection. If REST is unavailable, the WireGuard listing falls back to the legacy API (warning in the log) and IPSec connections are unavailable. Switching uses REST.
+The integration detects the connections exposed by the FRITZ!OS VPN REST API (verified on FRITZ!OS 8.26 and 8.40) and creates a switch per connection. If REST is unavailable, WireGuard falls back to the legacy API (warning in the log) and IPSec connections are unavailable. Switching uses REST.
 
 ### Update interval
 
-Set it under **Configure** (5–3600 s, default 30 s). Failed polls retry after a 60 s backoff. For fewer reconnects/load, raise the interval (e.g. 300 s).
+Set it under **Configure** (5–3600 s, default 30 s). Failed polls retry after 60 s. For fewer reconnects and router load, raise the interval (e.g. 300 s).
+
+Under **Configure** you can also set how entities behave when polls fail: **strict** (unavailable at once), **graceful** (default — keep last state during short outages), or **persistent** (keep last state until authentication fails or the VPN is gone).
 
 ### Fritz!Box reboot and connectivity outages
 
-No manual reload needed after a reboot or outage; entities may stay unavailable while the box is unreachable, then recover on their own.
+No manual reload needed after a reboot or outage. With the default availability mode, entities keep their last state briefly, then show as unavailable while the box is unreachable — and recover on their own.
 
 - The first failed poll arms a recovery window (≥180 s at defaults, longer if the interval is >60 s); further failures can extend it.
 - While active, empty/incomplete lists are not treated as deletions — no orphaned entities or `_2` duplicates.
 - When the box returns, connections whose names match uniquely (1:1) keep their devices/entities even if the box assigned new UIDs.
-- Cleanup resumes only after the window plus stable non-empty polls; a really deleted VPN is confirmed after several misses. If the list stays empty, recovery ends at about twice the minimum window.
+- Cleanup resumes only after the window plus two stable non-empty polls; a really deleted VPN is confirmed after three consecutive misses. If the list stays empty, recovery ends at twice the minimum window.
 
 Log lines like "recovery window armed" are expected.
 
@@ -60,9 +62,9 @@ Log lines like "recovery window armed" are expected.
 Under **Configure**:
 
 - **Remove unavailable entities** — shown when entities reference deleted connections; removes them (and their devices) and reloads. Also as service `fritzbox_vpn.remove_unavailable_entities`.
-- **Repair entity ID suffixes** — restores original entity IDs after `_2`/`_3` suffixes. Also as service `fritzbox_vpn.repair_entity_id_suffixes`.
+- **Repair entity IDs** — restores original entity IDs after `_2` to `_4` suffixes. Also as service `fritzbox_vpn.repair_entity_id_suffixes`.
 
-Both services accept an optional `config_entry_id` with multiple entries.
+Without `config_entry_id`, both services act on all entries.
 
 ### Security
 
@@ -85,7 +87,7 @@ Entity IDs are built from the connection name in lower case (spaces become under
 
 The provider sensor exists only with **“Look up endpoint provider via public Whois/RDAP”** enabled in the options (off by default). The resolved endpoint IP is then sent to the responsible regional RDAP server (selected via the IANA RDAP bootstrap); hostnames are resolved via DNS first.
 
-Switch attributes: `name`, `uid`, `vpn_uid`, `active`, `connected`, `status`.
+Switch attributes: `name`, `uid`, `vpn_uid`, `active`, `connected`, `status`, plus `vpn_protocol` when known.
 
 ## Supported devices
 
@@ -115,7 +117,7 @@ Replace `<device_name_slug>` with the connection name in lower case with undersc
 
 ## Diagnostics and support
 
-For bugs or ideas, open a [GitHub issue](https://github.com/rosch100/fritzbox-vpn/issues/new/choose) and attach the diagnostics JSON (**⋮ → Download diagnostics**: host, interval, per-connection names/status — no passwords; redact VPN names if needed). Do not attach `home-assistant.log`.
+For bugs or ideas, open a [GitHub issue](https://github.com/rosch100/fritzbox-vpn/issues/new/choose) and attach the diagnostics JSON (**⋮ → Download diagnostics**: host, interval, availability mode, per-connection name, active/connected state and endpoint IP — no passwords; redact VPN names and endpoint IPs if needed). Do not attach `home-assistant.log`.
 
 For debug logging: enable **Enable debug logging** on the integration page, reload, reproduce the issue, disable it again, and paste a redacted excerpt into the issue.
 
@@ -128,7 +130,7 @@ For debug logging: enable **Enable debug logging** on the integration page, relo
 | **No VPN entities** | WireGuard/IPSec connection configured on the Fritz!Box; reload integration |
 | **Entities unavailable after reboot** | Wait 1–3 min after the box returns (longer with larger intervals); do not reload immediately — see [reboot section](#fritzbox-reboot-and-connectivity-outages) |
 | **Entities unavailable (VPN deleted)** | **Remove unavailable entities** in options |
-| **Entity IDs with `_2` suffix** | Wait for automatic recovery, or use **Repair entity ID suffixes** |
+| **Entity IDs with `_2` suffix** | Wait for automatic recovery, or use **Repair entity IDs** |
 | **Log: Fritzconnection WireGuard support unavailable** | Info only — the integration uses its web-API path. Not an error |
 
 ## Removal
