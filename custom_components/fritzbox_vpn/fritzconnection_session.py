@@ -289,6 +289,8 @@ class FritzConnectionVPNSession:
     def _fetch_box_info_via_fritzconnection_sync(self) -> dict[str, str]:
         """Read-only FritzConnection lookup for model/OS metadata (executor)."""
         try:
+            # Import lazily so unit tests can run even when `fritzconnection`
+            # is not installed in the fritzbox-vpn test venv.
             from fritzconnection import FritzConnection  # type: ignore
         except ModuleNotFoundError:
             _LOGGER.debug(
