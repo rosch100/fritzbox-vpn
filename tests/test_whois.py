@@ -1,6 +1,7 @@
 """Tests for the opt-in Whois/RDAP provider lookup (issue #87)."""
 
 import asyncio
+import ipaddress
 import socket
 import time
 from collections.abc import Coroutine
@@ -68,6 +69,21 @@ RDAP_BOOTSTRAP_V6 = {
 
 def _reset_bootstrap_cache() -> None:
     whois._BOOTSTRAP_SERVICES.clear()
+
+
+def test_rdap_base_url_uses_longest_prefix() -> None:
+    """RFC 9224 section 5: the longest matching prefix wins, order-independent."""
+    services = [
+        ((ipaddress.ip_network("1.0.0.0/8"),), "https://rdap.example.test/a/"),
+        ((ipaddress.ip_network("1.2.0.0/16"),), "https://rdap.example.test/b/"),
+    ]
+    address = ipaddress.ip_address("1.2.3.4")
+    assert whois._rdap_base_url(services, address) == "https://rdap.example.test/b/"
+    assert (
+        whois._rdap_base_url(list(reversed(services)), address)
+        == "https://rdap.example.test/b/"
+    )
+    assert whois._rdap_base_url(services, ipaddress.ip_address("2.2.2.2")) is None
 
 
 @pytest.mark.parametrize(

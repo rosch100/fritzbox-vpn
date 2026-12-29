@@ -241,14 +241,23 @@ def _rdap_base_url(
     services: _BootstrapServices,
     address: ipaddress.IPv4Address | ipaddress.IPv6Address,
 ) -> str | None:
-    """RDAP base URL responsible for address, per the IANA bootstrap."""
+    """RDAP base URL responsible for address, per the IANA bootstrap.
+
+    The service with the longest matching prefix wins (RFC 9224,
+    section 5), independent of the bootstrap entry order.
+    """
+    best_base: str | None = None
+    best_prefixlen = -1
     for networks, base in services:
-        if any(
-            address.version == network.version and address in network
-            for network in networks
-        ):
-            return base
-    return None
+        for network in networks:
+            if (
+                address.version == network.version
+                and address in network
+                and network.prefixlen > best_prefixlen
+            ):
+                best_prefixlen = network.prefixlen
+                best_base = base
+    return best_base
 
 
 async def async_fetch_provider_name(session: ClientSession, ip: str) -> str | None:
