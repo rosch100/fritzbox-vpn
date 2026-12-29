@@ -55,6 +55,8 @@ ATTR_UID = "uid"
 ATTR_VPN_UID = "vpn_uid"
 ATTR_STATUS = "status"
 ATTR_VPN_PROTOCOL = "vpn_protocol"
+ATTR_ENDPOINT = "endpoint"
+ATTR_PROVIDER = "provider"
 UNIQUE_ID_PREFIX = f"{DOMAIN}_"
 UNIQUE_ID_SUFFIX_SWITCH = "switch"
 UNIQUE_ID_SUFFIX_STATUS = "status"
@@ -170,17 +172,29 @@ def connection_device_model(connection_payload: Mapping[str, Any] | None) -> str
     return MODEL_WIREGUARD_VPN
 
 
-def bare_connection_name(device_name: str) -> str:
-    """Strip our protocol decoration from a device name, if present.
+def protocol_for_device_model(model: str | None) -> str | None:
+    """Protocol encoded in our device model; None for any other model."""
+    if model == MODEL_IPSEC_VPN:
+        return VPN_PROTOCOL_IPSEC
+    if model == MODEL_WIREGUARD_VPN:
+        return VPN_PROTOCOL_WIREGUARD
+    return None
 
-    Identity logic (UID remap, generation collapse) compares device
-    names against raw box payload names, so it must see the undecorated
-    name even though the registry carries ``name (IPSec)`` style labels.
+
+def undecorated_device_name(device_name: str, model: str | None) -> str:
+    """Raw connection name with our decoration removed, if provably ours.
+
+    The protocol suffix is stripped only when the device model is one
+    of ours (``IPSec VPN``/``WireGuard VPN``): a genuine connection
+    named e.g. ``Office (IPSec)`` keeps its full name, so identity
+    logic never confuses it with our ``name (IPSec)`` decoration.
     """
-    for protocol in (VPN_PROTOCOL_IPSEC, VPN_PROTOCOL_WIREGUARD):
-        suffix = f" ({protocol})"
-        if device_name.endswith(suffix):
-            return device_name[: -len(suffix)]
+    protocol = protocol_for_device_model(model)
+    if protocol is None:
+        return device_name
+    suffix = f" ({protocol})"
+    if device_name.endswith(suffix):
+        return device_name[: -len(suffix)]
     return device_name
 
 

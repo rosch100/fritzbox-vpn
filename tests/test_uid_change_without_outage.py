@@ -7,7 +7,11 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from custom_components.fritzbox_vpn.const import (
     DOMAIN,
+    MODEL_IPSEC_VPN,
+    MODEL_WIREGUARD_VPN,
     UNIQUE_ID_SUFFIX_SWITCH,
+    protocol_for_device_model,
+    undecorated_device_name,
 )
 from custom_components.fritzbox_vpn.coordinator import FritzBoxVPNCoordinator
 from custom_components.fritzbox_vpn.entity import (
@@ -15,7 +19,11 @@ from custom_components.fritzbox_vpn.entity import (
     vpn_device_info,
     vpn_unique_id,
 )
-from custom_components.fritzbox_vpn.entity_registry import get_connection_device
+from custom_components.fritzbox_vpn.entity_registry import (
+    connection_names_from_devices,
+    get_connection_device,
+    superseded_connection_uids,
+)
 from custom_components.fritzbox_vpn.models import FritzboxVpnRuntimeData
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
@@ -329,3 +337,67 @@ def test_get_connection_device_plural_miss_skips_legacy_lookup() -> None:
 
     registry = PluralRegistry()
     assert get_connection_device(registry, "entry-1", "uid-1") is None
+
+
+def test_undecorated_device_name_requires_our_model() -> None:
+    """Genuine suffix names survive; our decorated names strip only by model."""
+    assert undecorated_device_name("Office (IPSec)", MODEL_IPSEC_VPN) == "Office"
+    assert (
+        undecorated_device_name("Office (WireGuard)", MODEL_WIREGUARD_VPN)
+        == "Office"
+    )
+    assert (
+        undecorated_device_name("Office (IPSec)", "FRITZ!Box 7590")
+        == "Office (IPSec)"
+    )
+    assert undecorated_device_name("Office (IPSec)", None) == "Office (IPSec)"
+    assert protocol_for_device_model(MODEL_IPSEC_VPN) == "IPSec"
+    assert protocol_for_device_model("FRITZ!Box 7590") is None
+
+
+def test_superseded_uids_keep_other_protocol_same_name() -> None:
+    """A poll with both protocols live only retires the older WireGuard UID."""
+    keys = {
+        "wg-live": ("Office", "WireGuard"),
+        "wg-old": ("Office", "WireGuard"),
+        "ipsec-live": ("Office", "IPSec"),
+    }
+    connections = {
+        "wg-live": _payload("wg-live", "Office"),
+        "ipsec-live": _payload("ipsec-live", "Office"),
+    }
+    assert superseded_connection_uids(keys, connections) == {"wg-old"}
+
+    # WireGuard-only poll (legacy fallback): the IPSec device must survive.
+    wg_only = {"wg-live": _payload("wg-live", "Office")}
+    assert superseded_connection_uids(keys, wg_only) == {"wg-old"}
+
+
+@pytest.mark.asyncio
+async def test_connection_names_from_devices_decoration_proof(
+    hass: HomeAssistant,
+) -> None:
+    """Our suffix strips only for devices carrying our protocol model."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"host": "192.168.178.1", "username": "u", "password": "p"},
+    )
+    entry.add_to_hass(hass)
+    device_registry = dr.async_get(hass)
+    device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, entry.entry_id, "uid-decorated")},
+        name="Office (IPSec)",
+        model=MODEL_IPSEC_VPN,
+    )
+    device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, entry.entry_id, "uid-genuine")},
+        name="Office (IPSec)",
+        model="FRITZ!Box 7590",
+    )
+
+    assert connection_names_from_devices(hass, entry.entry_id) == {
+        "uid-decorated": "Office",
+        "uid-genuine": "Office (IPSec)",
+    }
