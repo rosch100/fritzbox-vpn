@@ -152,6 +152,44 @@ def test_provider_sensor_value(mock_config_entry: MockConfigEntry) -> None:
     assert entity.native_value is None
 
 
+def test_endpoint_sensor_truncates_long_value_with_attribute(
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Overlong endpoints truncate to the HA limit; full value stays in attrs."""
+    coordinator = _mock_coordinator(mock_config_entry)
+    long_endpoint = "a" * 253 + ":51820"  # 259 chars > HA state limit 255
+    conn = {
+        **MOCK_VPN_CONNECTIONS["conn-abc"],
+        "wgEndpoint": long_endpoint,
+        "remoteIp": "",
+    }
+    coordinator.data = {"conn-abc": conn}
+    entity = FritzBoxVPNEndpointSensor(
+        coordinator, mock_config_entry, "conn-abc", conn
+    )
+
+    assert entity.native_value == long_endpoint[:255]
+    assert entity.native_value is not None
+    assert len(entity.native_value) == 255
+    assert entity.extra_state_attributes["endpoint"] == long_endpoint
+
+
+def test_provider_sensor_truncates_long_value_with_attribute(
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Overlong provider names truncate to the HA limit; full value in attrs."""
+    coordinator = _mock_coordinator(mock_config_entry)
+    long_provider = "P" * 300
+    coordinator.get_vpn_provider = MagicMock(return_value=long_provider)
+    conn = MOCK_VPN_CONNECTIONS["conn-abc"]
+    entity = FritzBoxVPNProviderSensor(
+        coordinator, mock_config_entry, "conn-abc", conn
+    )
+
+    assert entity.native_value == long_provider[:255]
+    assert entity.extra_state_attributes["provider"] == long_provider
+
+
 def test_uid_sensors(mock_config_entry: MockConfigEntry) -> None:
     """UID sensors expose connection identifiers."""
     coordinator = _mock_coordinator(mock_config_entry)
