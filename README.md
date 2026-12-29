@@ -108,9 +108,11 @@ All credentials (username and password) are securely stored by Home Assistant:
 
 After configuration, you will find the following entities for each VPN connection:
 
+Entity IDs are generated from the VPN connection (device) name plus a fixed suffix: `<device_name_slug>` is the slugified connection name (e.g. `office_vpn` for a connection named "Office VPN"), so the endpoint sensor is `sensor.office_vpn_endpoint`. The connection UID shown below is part of the internal `unique_id`, not of the entity ID — copy the actual entity ID from Home Assistant if it differs (renamed entities or name clashes).
+
 ### Switch
 - Purpose: Turn VPN connections on and off (Enabled/Disabled)
-- Entity ID: `switch.fritzbox_vpn_<connection_uid>_switch`
+- Entity ID: `switch.<device_name_slug>`
 - Name: Uses the VPN connection name from the device
 - Status: Shows if the VPN is activated (on) or deactivated (off)
 
@@ -118,14 +120,14 @@ After configuration, you will find the following entities for each VPN connectio
 
 1. Connected Binary Sensor
    - Purpose: Shows if the VPN connection is actively connected
-   - Entity ID: `binary_sensor.fritzbox_vpn_<connection_uid>_connected`
+   - Entity ID: `binary_sensor.<device_name_slug>_connected`
    - Value: `on` if connected, `off` if not connected
 
 ### Sensor
 
 1. Status Sensor
    - Purpose: Shows the combined VPN status as text
-   - Entity ID: `sensor.fritzbox_vpn_<connection_uid>_status`
+   - Entity ID: `sensor.<device_name_slug>_status`
    - Values:
      - `connected` - VPN is enabled and connected
      - `enabled` - VPN is enabled but not connected
@@ -134,22 +136,22 @@ After configuration, you will find the following entities for each VPN connectio
 
 2. UID Sensor (disabled by default)
    - Purpose: Shows the unique connection ID (Connection UID)
-   - Entity ID: `sensor.fritzbox_vpn_<connection_uid>_uid`
-   - Value: The connection UID string (same as `<connection_uid>`)
+   - Entity ID: `sensor.<device_name_slug>_uid`
+   - Value: The connection UID string (the UID part of the entity's `unique_id`)
 
 3. VPN UID Sensor (disabled by default)
    - Purpose: Shows the internal VPN UID of the FritzBox
-   - Entity ID: `sensor.fritzbox_vpn_<connection_uid>_vpn_uid`
+   - Entity ID: `sensor.<device_name_slug>_vpn_uid`
    - Value: The internal VPN UID string (from `conn.get('uid')`)
 
 4. Endpoint Sensor
    - Purpose: Shows the configured WireGuard endpoint of the VPN connection (domain or remote IP)
-   - Entity ID: `sensor.fritzbox_vpn_<connection_uid>_endpoint`
+   - Entity ID: `sensor.<device_name_slug>_endpoint`
    - Value: The configured endpoint (`wgEndpoint`), otherwise the remote IP (`remoteIp`), otherwise `unknown`
 
 5. Provider Sensor (only with the opt-in Whois/RDAP lookup enabled)
    - Purpose: Shows the provider name for the endpoint IP from public RDAP data
-   - Entity ID: `sensor.fritzbox_vpn_<connection_uid>_provider`
+   - Entity ID: `sensor.<device_name_slug>_provider`
    - Value: The provider/network name, or `unknown` if no lookup result is available
    - Privacy: This sensor exists only if you explicitly enable "Provider lookup via public Whois/RDAP" in the integration options (disabled by default). When enabled, the resolved endpoint IP is sent to rdap.org (and the responsible registry) to resolve the name; hostnames are resolved via DNS first.
 
@@ -193,19 +195,19 @@ Notify when a VPN should be connected but is not:
 alias: Fritz VPN disconnected alert
 triggers:
   - trigger: state
-    entity_id: binary_sensor.fritzbox_vpn_<connection_uid>_connected
+    entity_id: binary_sensor.<device_name_slug>_connected
     to: "off"
 conditions:
   - condition: state
-    entity_id: switch.fritzbox_vpn_<connection_uid>_switch
+    entity_id: switch.<device_name_slug>
     state: "on"
 actions:
   - action: notify.notify
     data:
-      message: "VPN {{ states('sensor.fritzbox_vpn_<connection_uid>_status') }} is not connected"
+      message: "VPN {{ states('sensor.<device_name_slug>_status') }} is not connected"
 ```
 
-Replace `<connection_uid>` with the UID shown on the disabled **Connection UID** sensor or in the switch attributes.
+Replace `<device_name_slug>` with the slugified VPN connection name (e.g. `office_vpn` for "Office VPN") — or copy the entity ID shown in Home Assistant. The connection UID (disabled **Connection UID** sensor or switch attributes) is not part of the entity ID.
 
 ## Diagnostics
 

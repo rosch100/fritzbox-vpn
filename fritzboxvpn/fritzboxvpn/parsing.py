@@ -303,6 +303,14 @@ def extract_wireguard_connections_from_rest(
     if not isinstance(raw_connections, list):
         return None
 
+    # Field names only (no values): lets maintainers verify the actual REST
+    # field spellings (e.g. wgEndpoint) on real boxes via the debug log,
+    # since unknown fields are dropped during normalization.
+    _LOGGER.debug(
+        "REST VPN connection field names: %s",
+        [sorted(conn.keys()) for conn in raw_connections if isinstance(conn, dict)],
+    )
+
     result: list[dict[str, Any]] = []
     for conn in raw_connections:
         if not isinstance(conn, dict):

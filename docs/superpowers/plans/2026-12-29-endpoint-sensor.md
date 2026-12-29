@@ -171,8 +171,10 @@ Dateien: `fritzboxvpn/pyproject.toml`, `custom_components/fritzbox_vpn/manifest.
   vermerken). Eine veröffentlichte `1.0.5` kann nicht überschrieben werden;
   weitere Library-Änderungen brauchen `1.0.6`. Publish ist Maintainer-Aktion
   (Umgebung `pypi`), wird in diesem PR nicht ausgeführt.
-- Diagnostics: `endpoint` je Verbindung ausgeben (hilft bei der
-  Feldnamen-Prüfung an echten Boxen).
+- Diagnostics: aufgelösten `endpoint`-Wert je Verbindung ausgeben. Zusätzlich
+  meldet die Library im Debug-Log die REST-Feldnamen je Verbindung (nur
+  Schlüssel, keine Werte), um die Schreibweisen an echten Boxen zu prüfen —
+  die Diagnostics selbst zeigt Feldnamen nicht.
 - README (EN) und README.de (DE): Endpoint-Sensor (Standard aktiv) und
   Provider-Sensor (nur mit Opt-in `whois_lookup`) in der Entitätenliste
   sowie einen Satz zur Datenweitergabe an rdap.org bei aktivem Opt-in.

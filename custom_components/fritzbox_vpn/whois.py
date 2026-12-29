@@ -27,6 +27,7 @@ _LOGGER = logging.getLogger(__name__)
 API_KEY_PROVIDER_NAME = "provider_name"
 RDAP_IP_URL = "https://rdap.org/ip/{ip}"
 RDAP_TIMEOUT_SECONDS = 5
+ENRICHMENT_TIMEOUT_SECONDS = 10
 RDAP_HTTP_OK = 200
 RDAP_HTTP_NOT_FOUND = 404
 _PROVIDER_ROLE_PREFERENCE = ("registrant", "administrative")

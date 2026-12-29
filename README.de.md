@@ -108,9 +108,11 @@ Alle Zugangsdaten (Benutzername und Passwort) werden sicher von Home Assistant g
 
 Nach der Konfiguration findest du für jede VPN-Verbindung folgende Entitäten:
 
+Die Entitäts-IDs werden aus dem Namen der VPN-Verbindung (Gerätename) plus einem festen Suffix gebildet: `<device_name_slug>` ist der kleingeschriebene, bindestrichfreie Verbindungsname (z. B. `office_vpn` für „Office VPN“), der Endpunkt-Sensor heißt damit `sensor.office_vpn_endpoint`. Die unten genannte Verbindungs-UID ist Teil der internen `unique_id`, nicht der Entitäts-ID — die tatsächliche Entitäts-ID bei Abweichungen (umbenannte Entitäten, Namenskonflikte) aus Home Assistant übernehmen.
+
 ### Switch
 - Zweck: VPN-Verbindungen ein- und ausschalten (Aktiviert/Deaktiviert)
-- Entitäts-ID: `switch.fritzbox_vpn_<connection_uid>_switch`
+- Entitäts-ID: `switch.<device_name_slug>`
 - Name: Verwendet den VPN-Verbindungsnamen vom Gerät
 - Status: Zeigt an, ob die VPN aktiviert (ein) oder deaktiviert (aus) ist
 
@@ -118,14 +120,14 @@ Nach der Konfiguration findest du für jede VPN-Verbindung folgende Entitäten:
 
 1. Connected Binary Sensor
    - Zweck: Zeigt an, ob die VPN-Verbindung aktiv verbunden ist
-   - Entitäts-ID: `binary_sensor.fritzbox_vpn_<connection_uid>_connected`
+   - Entitäts-ID: `binary_sensor.<device_name_slug>_connected`
    - Wert: `on` wenn verbunden, `off` wenn nicht verbunden
 
 ### Sensor
 
 1. Status Sensor
    - Zweck: Zeigt den kombinierten VPN-Status als Text an
-   - Entitäts-ID: `sensor.fritzbox_vpn_<connection_uid>_status`
+   - Entitäts-ID: `sensor.<device_name_slug>_status`
    - Werte:
      - `connected` - VPN ist aktiviert und verbunden
      - `enabled` - VPN ist aktiviert, aber nicht verbunden
@@ -134,22 +136,22 @@ Nach der Konfiguration findest du für jede VPN-Verbindung folgende Entitäten:
 
 2. UID Sensor (standardmäßig deaktiviert)
    - Zweck: Zeigt die eindeutige Verbindungs-ID (Connection UID)
-   - Entitäts-ID: `sensor.fritzbox_vpn_<connection_uid>_uid`
-   - Wert: Die Connection UID als Zeichenkette (gleich wie `<connection_uid>`)
+   - Entitäts-ID: `sensor.<device_name_slug>_uid`
+   - Wert: Die Connection UID als Zeichenkette (UID-Teil der `unique_id` der Entität)
 
 3. VPN UID Sensor (standardmäßig deaktiviert)
    - Zweck: Zeigt die interne VPN UID der FritzBox
-   - Entitäts-ID: `sensor.fritzbox_vpn_<connection_uid>_vpn_uid`
+   - Entitäts-ID: `sensor.<device_name_slug>_vpn_uid`
    - Wert: Die interne VPN UID als Zeichenkette (aus `conn.get('uid')`)
 
 4. Endpunkt-Sensor
    - Zweck: Zeigt den konfigurierten WireGuard-Endpunkt der VPN-Verbindung (Domain oder entfernte IP-Adresse)
-   - Entitäts-ID: `sensor.fritzbox_vpn_<connection_uid>_endpoint`
+   - Entitäts-ID: `sensor.<device_name_slug>_endpoint`
    - Wert: Der konfigurierte Endpunkt (`wgEndpoint`), sonst die entfernte IP-Adresse (`remoteIp`), sonst `unknown`
 
 5. Anbieter-Sensor (nur mit der optionalen Whois/RDAP-Abfrage)
    - Zweck: Zeigt den Anbieternamen zur Endpunkt-IP aus öffentlichen RDAP-Daten
-   - Entitäts-ID: `sensor.fritzbox_vpn_<connection_uid>_provider`
+   - Entitäts-ID: `sensor.<device_name_slug>_provider`
    - Wert: Der Anbieter-/Netzname oder `unknown`, wenn kein Abfrageergebnis vorliegt
    - Datenschutz: Dieser Sensor existiert nur, wenn Sie „Anbieter über öffentliches Whois/RDAP suchen“ in den Integrationsoptionen ausdrücklich aktiviert haben (standardmäßig deaktiviert). Bei aktivierter Option wird die aufgelöste Endpunkt-IP an rdap.org (und das zuständige Register) gesendet, um den Namen zu ermitteln; Hostnamen werden vorher per DNS aufgelöst.
 
@@ -193,19 +195,19 @@ Benachrichtigung, wenn VPN aktiviert, aber nicht verbunden:
 alias: Fritz VPN getrennt
 triggers:
   - trigger: state
-    entity_id: binary_sensor.fritzbox_vpn_<connection_uid>_connected
+    entity_id: binary_sensor.<device_name_slug>_connected
     to: "off"
 conditions:
   - condition: state
-    entity_id: switch.fritzbox_vpn_<connection_uid>_switch
+    entity_id: switch.<device_name_slug>
     state: "on"
 actions:
   - action: notify.notify
     data:
-      message: "VPN {{ states('sensor.fritzbox_vpn_<connection_uid>_status') }} ist nicht verbunden"
+      message: "VPN {{ states('sensor.<device_name_slug>_status') }} ist nicht verbunden"
 ```
 
-`<connection_uid>` durch die UID vom Sensor **Verbindungs-UID** oder aus den Switch-Attributen ersetzen.
+`<device_name_slug>` durch den kleingeschriebenen, bindestrichfreien Verbindungsnamen ersetzen (z. B. `office_vpn` für „Office VPN“) — oder die in Home Assistant angezeigte Entitäts-ID übernehmen. Die Verbindungs-UID (Sensor **Verbindungs-UID** oder Switch-Attribute) ist nicht Teil der Entitäts-ID.
 
 ## Diagnose
 

@@ -1,5 +1,7 @@
 """Tests for FritzBox VPN coordinator parsing and login helpers."""
 
+import logging
+
 from custom_components.fritzbox_vpn.coordinator import _resolve_update_interval_seconds
 from fritzboxvpn import FritzBoxVPNSession, connection_endpoint
 from fritzboxvpn.const import (
@@ -150,6 +152,17 @@ def test_rest_endpoint_missing_stays_absent() -> None:
     conn = _normalized_rest({})
     assert API_KEY_ENDPOINT not in conn
     assert connection_endpoint(conn) is None
+
+
+def test_rest_field_names_logged_at_debug_without_values(caplog) -> None:
+    """Debug log lists REST field names (no values) for real-box verification."""
+    payload = _rest_payload({"wgEndpoint": "vpn.example.com", "remoteIp": "1.2.3.4"})
+    with caplog.at_level(logging.DEBUG, logger="fritzboxvpn.parsing"):
+        extract_wireguard_connections_from_rest(payload)
+    assert "wgEndpoint" in caplog.text
+    assert "remoteIp" in caplog.text
+    assert "vpn.example.com" not in caplog.text
+    assert "1.2.3.4" not in caplog.text
 
 
 def test_endpoint_ignores_non_string_values() -> None:

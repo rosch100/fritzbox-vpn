@@ -38,7 +38,7 @@ in den Optionen explizit einschaltet** (Standard: aus).
 | Library-Publish-Reihenfolge | Erst Library-Code + Versions-Bump `1.0.5` auf den Branch, dann Publish nach PyPI (`publish-pypi.yml`, `workflow_dispatch` mit `confirm=publish`), danach Manifest-Pin `fritzboxvpn==1.0.5`. Eine veröffentlichte `1.0.5` ist unveränderlich — spätere Library-Änderungen brauchen `1.0.6` |
 | Opt-in wieder ausschalten | Wird `whois_lookup` ausgeschaltet (Neuladen), wird der Provider-Sensor nicht mehr erzeugt; die vorhandene Registry-Zeile bleibt ohne Live-Entität (HA zeigt „nicht verfügbar“) und kann vom Nutzer gelöscht werden. Es werden keine weiteren externen Anfragen gestellt |
 | Library-Release | `fritzboxvpn` 1.0.5 (PyPI) **vor** Merge veröffentlichen; `manifest.json` pinnt dann `fritzboxvpn==1.0.5`. Integrations-Version (`1.2.x`) bleibt unverändert (separater Release-PR) |
-| Diagnostics | Der berechnete `endpoint` wird in die Diagnostics-`vpn_connections` aufgenommen, damit die Feldnamen an echten Boxen prüfbar sind |
+| Diagnostics | Der aufgelöste `endpoint`-Wert wird in die Diagnostics-`vpn_connections` aufgenommen. Die tatsächlich von der Box gesendeten Feldnamen zeigt die Diagnostics nicht (unbekannte Felder verwirft der Parser); zur Prüfung der Schreibweisen an echten Boxen meldet die Library bei aktiviertem Debug-Log die Feldnamen je REST-Verbindung (nur Schlüssel, keine Werte) |
 
 ## Nicht-Ziele
 
@@ -71,5 +71,5 @@ in den Optionen explizit einschaltet** (Standard: aus).
 | `fritzboxvpn`-Parser | contract | Unit-Tests mit dokumentierten Payloads (data.lua belegt; REST-Schreibweisen defensiv behalten) |
 | `https://rdap.org/ip/{ip}` | adapter | Nur mit Opt-in, nur globale IPs, Timeout, Cache. Kein Live-Abruf in CI; die JSON-Form (Org-`fn`, `name`) ist per Unit-Test fixiert |
 | Option `whois_lookup` | capability | Standard `false`; Tests belegen: aus → kein Request und kein Provider-Sensor |
-| FRITZ!OS-8.40-REST-Endpunktfelder | corpus | **Offen:** keine echte 8.40-Antwort mit Endpunkt-Feldern belegt. Kommen die Felder nicht mit, bleibt der Sensor `unknown` (ehrlich, kein Dummy). Prüfung an echter Box + Diagnostics-Feld |
+| FRITZ!OS-8.40-REST-Endpunktfelder | corpus | **Offen:** keine echte 8.40-Antwort mit Endpunkt-Feldern belegt. Kommen die Felder nicht mit, bleibt der Sensor `unknown` (ehrlich, kein Dummy). Prüfung an echter Box über das Debug-Log der Library (Feldnamen je Verbindung) |
 | FritzConnection-Pfad | neighbor | **Offen (Upstream):** `FritzWireguard._normalize_connection` (kbr/fritzconnection#266) übernimmt nur uid/name/active/activated/connected. Das Release 1.15.1 enthält noch kein `fritzwireguard`-Modul, daher greift in Produktion der fritzboxvpn-Fallback dieses Repos. Sobald Upstream WireGuard liefert, muss dort `wgEndpoint`/`remoteIp` durchgereicht werden |

@@ -2,6 +2,7 @@
 
 import asyncio
 import socket
+import time
 from collections.abc import Coroutine
 from copy import deepcopy
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -570,6 +571,66 @@ async def test_enrichment_multi_ip_chain(hass: HomeAssistant) -> None:
         data_first = await coordinator_first._async_update_data()
     assert data_first["c1"]["provider_name"] == "First Provider"
     assert fetch_first.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_enrichment_total_budget_keeps_completed_results(
+    hass: HomeAssistant,
+) -> None:
+    """Enrichment has a total per-poll budget; finished hosts keep results."""
+    connections = {
+        "fast": {
+            "uid": "wg-1",
+            "name": "Fast",
+            "active": True,
+            "connected": True,
+            "wgEndpoint": "1.2.3.4",
+        },
+        "slow": {
+            "uid": "wg-2",
+            "name": "Slow",
+            "active": True,
+            "connected": True,
+            "wgEndpoint": "5.6.7.8",
+        },
+    }
+    coordinator = _make_coordinator(hass, {CONF_WHOIS_LOOKUP: True}, connections)
+
+    state = {"slow_sleeps": True}
+
+    async def fake_fetch(_session: object, ip: str) -> str:
+        if ip == "5.6.7.8":
+            if state["slow_sleeps"]:
+                await asyncio.sleep(2)
+            return "Slow Provider"
+        return "Fast Provider"
+
+    fetch = AsyncMock(side_effect=fake_fetch)
+    with (
+        patch(
+            "custom_components.fritzbox_vpn.coordinator.async_fetch_provider_name",
+            new=fetch,
+        ),
+        patch(
+            "custom_components.fritzbox_vpn.coordinator.async_get_clientsession",
+            return_value=MagicMock(),
+        ),
+        patch(
+            "custom_components.fritzbox_vpn.coordinator.ENRICHMENT_TIMEOUT_SECONDS",
+            0.15,
+        ),
+    ):
+        started = time.monotonic()
+        data = await coordinator._async_update_data()
+        elapsed = time.monotonic() - started
+        assert elapsed < 1.0
+        assert data["fast"]["provider_name"] == "Fast Provider"
+        assert "provider_name" not in data["slow"]
+        # The budget-cancelled host is not cached: the next poll retries it.
+        state["slow_sleeps"] = False
+        data_retry = await coordinator._async_update_data()
+
+    assert data_retry["slow"]["provider_name"] == "Slow Provider"
 
 
 def test_get_vpn_provider_unknown_connection(hass: HomeAssistant) -> None:

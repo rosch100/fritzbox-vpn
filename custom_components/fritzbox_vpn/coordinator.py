@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import logging
 import time
@@ -63,6 +64,7 @@ from .fritzconnection_session import FritzConnectionVPNSession
 from .uid_identity import name_bijection_uid_remap
 from .whois import (
     API_KEY_PROVIDER_NAME,
+    ENRICHMENT_TIMEOUT_SECONDS,
     async_fetch_provider_name,
     async_resolve_global_ips,
     endpoint_host,
@@ -265,33 +267,15 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
                 return name
         return None
 
-    async def _async_enrich_provider_name(
-        self, session: ClientSession, conn: dict[str, Any], host: str | None
-    ) -> None:
-        """Set provider_name on conn from cache or a fresh RDAP lookup.
-
-        Only definitive results are cached; lookup exceptions propagate to
-        the per-connection guard in _async_enrich_provider_names.
-        """
-        provider: str | None = None
-        if host is not None:
-            if host in self._provider_cache:
-                provider = self._provider_cache[host]
-            else:
-                provider = await self._async_lookup_provider(session, host)
-                self._provider_cache[host] = provider
-        if provider:
-            conn[API_KEY_PROVIDER_NAME] = provider
-        else:
-            conn.pop(API_KEY_PROVIDER_NAME, None)
-
     async def _async_enrich_provider_names(self, connections: dict[str, Any]) -> None:
         """Enrich connections with provider names when whois_lookup is on.
 
-        Per-connection isolation: a lookup failure (expected or not) must
-        never turn a successful FritzBox poll into UpdateFailed/recovery.
-        A host that failed in this run is not retried for further
-        connections of the same poll (retry happens on the next poll).
+        Isolation contract: a lookup failure (expected or not) must never
+        turn a successful FritzBox poll into UpdateFailed/recovery. Hosts
+        are looked up in parallel (one attempt per host and poll) under a
+        total time budget; hosts finished within the budget keep their
+        result, still-running lookups are cancelled and retried next poll.
+        Only definitive results are cached.
         """
         if not self._whois_lookup_enabled:
             return
@@ -302,27 +286,66 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
                 "Provider lookup unavailable (%s: %s)", type(err).__name__, err
             )
             return
-        failed_hosts: set[str] = set()
+
+        entries: list[tuple[dict[str, Any], str | None]] = []
         for conn in connections.values():
             if not isinstance(conn, dict):
                 continue
             endpoint = connection_endpoint(conn)
             host = endpoint_host(endpoint) if endpoint is not None else None
-            if host is not None and host in failed_hosts:
-                conn.pop(API_KEY_PROVIDER_NAME, None)
-                continue
+            entries.append((conn, host))
+
+        providers: dict[str, str | None] = {
+            host: self._provider_cache[host]
+            for _, host in entries
+            if host is not None and host in self._provider_cache
+        }
+
+        async def _lookup_host(host: str) -> tuple[str, str | None]:
             try:
-                await self._async_enrich_provider_name(session, conn, host)
+                provider = await self._async_lookup_provider(session, host)
             except Exception as err:  # isolation is the contract here
-                if host is not None:
-                    failed_hosts.add(host)
-                conn.pop(API_KEY_PROVIDER_NAME, None)
                 _LOGGER.warning(
-                    "Provider lookup failed for endpoint %s (%s: %s)",
-                    endpoint,
+                    "Provider lookup failed for host %s (%s: %s)",
+                    host,
                     type(err).__name__,
                     err,
                 )
+                return host, None
+            self._provider_cache[host] = provider
+            return host, provider
+
+        hosts_to_fetch = [
+            host
+            for host in dict.fromkeys(host for _, host in entries if host is not None)
+            if host not in providers
+        ]
+        if hosts_to_fetch:
+            tasks = [asyncio.create_task(_lookup_host(host)) for host in hosts_to_fetch]
+            try:
+                done, pending = await asyncio.wait(
+                    tasks, timeout=ENRICHMENT_TIMEOUT_SECONDS
+                )
+            except BaseException:
+                # Outer cancellation (unload/shutdown): cancel the child
+                # lookups too so none of them writes to the cache afterwards.
+                for task in tasks:
+                    task.cancel()
+                raise
+            for task in pending:
+                task.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
+            for task in done:
+                host, provider = task.result()
+                providers[host] = provider
+
+        for conn, host in entries:
+            provider = providers.get(host) if host else None
+            if provider:
+                conn[API_KEY_PROVIDER_NAME] = provider
+            else:
+                conn.pop(API_KEY_PROVIDER_NAME, None)
 
     def _is_auth_error(self, error: Exception) -> bool:
         """True if error message indicates credential/authentication failure."""
