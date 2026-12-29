@@ -72,6 +72,51 @@ async def test_user_flow_create_entry(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.asyncio
+async def test_user_flow_aborts_for_duplicate_host(hass: HomeAssistant) -> None:
+    """Manual flow aborts when an entry for the host already exists."""
+    existing = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_HOST: MOCK_HOST,
+            CONF_USERNAME: MOCK_USERNAME,
+            CONF_PASSWORD: MOCK_PASSWORD,
+        },
+    )
+    existing.add_to_hass(hass)
+    with (
+        patch(
+            "custom_components.fritzbox_vpn.config_flow.get_existing_fritz_config",
+            new=AsyncMock(return_value=None),
+        ),
+        patch(
+            "custom_components.fritzbox_vpn.flow_forms.validate_input",
+            new=AsyncMock(return_value={"title": f"Fritz!Box VPN ({MOCK_HOST})"}),
+        ),
+        patch(
+            "custom_components.fritzbox_vpn.async_setup_entry",
+            new=AsyncMock(return_value=True),
+        ),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_USER}
+        )
+        assert result["type"] == FlowResultType.FORM
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                CONF_HOST: MOCK_HOST,
+                CONF_USERNAME: MOCK_USERNAME,
+                CONF_PASSWORD: MOCK_PASSWORD,
+            },
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] == FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
+
+
+@pytest.mark.asyncio
 async def test_user_flow_invalid_auth(hass: HomeAssistant) -> None:
     """User flow shows invalid_auth when validation fails."""
     with (

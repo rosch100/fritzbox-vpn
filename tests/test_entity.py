@@ -9,6 +9,7 @@ from custom_components.fritzbox_vpn.entity import (
     connection_data,
     device_info_supports_via_device_id,
     vpn_device_info,
+    vpn_protocol_label,
     vpn_switch_attributes,
     vpn_unique_id,
 )
@@ -50,6 +51,8 @@ def test_vpn_switch_attributes() -> None:
     attrs = vpn_switch_attributes(coordinator, "conn-abc")
     assert attrs["name"] == "Office VPN"
     assert attrs["status"] == "enabled"
+    # Legacy listings carry no access_type and are WireGuard-only.
+    assert attrs["vpn_protocol"] == "WireGuard"
 
 
 def test_vpn_device_info_uses_via_device_id() -> None:
@@ -61,7 +64,8 @@ def test_vpn_device_info_uses_via_device_id() -> None:
     info = vpn_device_info(
         entry, "conn-abc", MOCK_VPN_CONNECTIONS["conn-abc"], "parent-device"
     )
-    assert info["name"] == "Office VPN"
+    assert info["name"] == "Office VPN (WireGuard)"
+    assert info["model"] == "WireGuard VPN"
     assert info["via_device_id"] == "parent-device"
     assert "via_device" not in info
 
@@ -89,3 +93,48 @@ def test_vpn_device_info_requires_parent_id_for_via_device_id() -> None:
     entry.entry_id = "entry-1"
     with pytest.raises(HomeAssistantError, match="parent device"):
         vpn_device_info(entry, "conn-abc", MOCK_VPN_CONNECTIONS["conn-abc"], None)
+
+
+def test_vpn_protocol_label_mapping() -> None:
+    """access_type maps to a protocol label; unknown types stay unlabeled."""
+    assert vpn_protocol_label(None) is None
+    assert vpn_protocol_label({}) == "WireGuard"
+    assert vpn_protocol_label({"access_type": "4"}) == "WireGuard"
+    assert vpn_protocol_label({"access_type": "2"}) == "IPSec"
+    assert vpn_protocol_label({"access_type": 2}) == "IPSec"
+    assert vpn_protocol_label({"access_type": "1"}) is None
+    assert vpn_protocol_label({"access_type": "99"}) is None
+
+
+def test_vpn_device_info_ipsec_name_and_model() -> None:
+    """IPSec connections get a protocol suffix and IPSec model."""
+    payload = {
+        "uid": "ipsec-1",
+        "name": "Remote IPSec",
+        "access_type": "2",
+        "active": True,
+        "connected": False,
+    }
+    entry = MagicMock()
+    entry.entry_id = "entry-1"
+    info = vpn_device_info(entry, "conn-ipsec", payload, "parent-device")
+    assert info["name"] == "Remote IPSec (IPSec)"
+    assert info["model"] == "IPSec VPN"
+
+
+def test_vpn_switch_attributes_ipsec_protocol() -> None:
+    """Switch attributes expose the IPSec protocol label."""
+    coordinator = MagicMock()
+    coordinator.data = {
+        "conn-ipsec": {
+            "uid": "ipsec-1",
+            "name": "Remote IPSec",
+            "access_type": "2",
+            "active": True,
+            "connected": False,
+        }
+    }
+    coordinator.get_vpn_status = MagicMock(return_value="enabled")
+    coordinator.resolve_connection_uid = lambda uid: uid
+    attrs = vpn_switch_attributes(coordinator, "conn-ipsec")
+    assert attrs["vpn_protocol"] == "IPSec"

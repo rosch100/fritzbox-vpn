@@ -61,6 +61,23 @@ def _options_action_selector(available_actions: list[str]) -> selector.SelectSel
     )
 
 
+def _configured_entry_for_host(hass: HomeAssistant, host: str) -> bool:
+    """True when a fritzbox_vpn entry already exists for this host.
+
+    Entries created before SSDP unique IDs (or manually) carry no
+    unique_id, so the unique-id guard alone misses duplicates; the same
+    box must never be configured twice because entity unique IDs are
+    derived from the box connection UIDs only.
+    """
+    normalized = host.strip().lower()
+    if not normalized:
+        return False
+    return any(
+        host_from_config(entry.data).strip().lower() == normalized
+        for entry in hass.config_entries.async_entries(DOMAIN)
+    )
+
+
 async def _try_create_entry_from_credentials(
     flow: config_entries.ConfigFlow,
     hass: HomeAssistant,
@@ -75,6 +92,8 @@ async def _try_create_entry_from_credentials(
     flow_forms.fill_password_if_missing(user_input, *password_sources)
     if not flow_forms.validate_host_on_submit(user_input, errors):
         return None
+    if _configured_entry_for_host(hass, str(user_input.get(CONF_HOST, ""))):
+        return flow.async_abort(reason="already_configured")
     try:
         info = await flow_forms.validate_input(hass, user_input)
     except Exception as err:
@@ -110,6 +129,10 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 has_username = bool(self._existing_config.get(CONF_USERNAME))
                 has_password = bool(password_from_sources(self._existing_config))
                 if has_host and has_username and has_password:
+                    if _configured_entry_for_host(
+                        self.hass, self._existing_config[CONF_HOST]
+                    ):
+                        return self.async_abort(reason="already_configured")
                     try:
                         info = await flow_forms.validate_input(
                             self.hass, self._existing_config
@@ -169,6 +192,9 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         host = host_from_ssdp(discovery_info)
         if not host or is_link_local_host(host):
             return self.async_abort(reason="no_host")
+
+        if _configured_entry_for_host(self.hass, host):
+            return self.async_abort(reason="already_configured")
 
         unique_id = unique_id_for_discovery(discovery_info, host)
         await self.async_set_unique_id(unique_id)
