@@ -287,7 +287,14 @@ class FritzConnectionVPNSession:
         return info
 
     def _fetch_box_info_via_fritzconnection_sync(self) -> dict[str, str]:
-        """Read-only FritzConnection lookup for model/OS metadata (executor)."""
+        """Read-only FritzConnection lookup for model/OS metadata (executor).
+
+        TR-064 may only answer over HTTP while the web API uses HTTPS
+        (``_use_tls`` stays set in IPSec mode), so a failed/empty HTTPS
+        attempt is retried once over HTTP, mirroring the session's
+        HTTPS→HTTP fallback. The retry is local to this lookup; the
+        caller's cache only stores non-empty results.
+        """
         try:
             # Import lazily so unit tests can run even when `fritzconnection`
             # is not installed in the fritzbox-vpn test venv.
@@ -298,14 +305,21 @@ class FritzConnectionVPNSession:
                 self._host,
             )
             return {}
+        info = self._fetch_box_info_once(FritzConnection, self._use_tls)
+        if not info and self._use_tls:
+            info = self._fetch_box_info_once(FritzConnection, use_tls=False)
+        return info
+
+    def _fetch_box_info_once(self, fc_cls: Any, use_tls: bool) -> dict[str, str]:
+        """One metadata attempt; {} on any failure (best-effort)."""
         fc = None
         try:
-            fc = FritzConnection(
+            fc = fc_cls(
                 address=self._host,
                 user=self._username or None,
                 password=self._password,
                 timeout=float(DEFAULT_TIMEOUT),
-                use_tls=self._use_tls,
+                use_tls=use_tls,
             )
             return self._read_box_info(fc)
         except Exception:  # pragma: no cover - best-effort cleanup

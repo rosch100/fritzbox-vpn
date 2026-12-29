@@ -74,6 +74,41 @@ async def test_box_info_fetched_via_fritzconnection_in_library_mode() -> None:
 
 
 @pytest.mark.asyncio
+async def test_box_info_retries_http_when_https_yields_nothing() -> None:
+    """HTTP-only TR-064: HTTPS attempt empty → HTTP retry delivers metadata."""
+    hass = MagicMock()
+    hass.async_add_executor_job = AsyncMock(side_effect=lambda fn, *a: fn(*a))
+    session = FritzConnectionVPNSession(
+        hass, "192.168.20.1", "u", "p", include_ipsec=True
+    )
+    session._fallback_session = MagicMock()
+    session._mode = "fritzboxvpn"
+    session._use_tls = True
+
+    attempts: list[bool] = []
+
+    def _make_fc(*, use_tls: bool, **_kwargs: object) -> MagicMock:
+        attempts.append(use_tls)
+        fc = MagicMock()
+        if use_tls:
+            fc.modelname = ""
+            fc.system_version = ""
+        else:
+            fc.modelname = "FRITZ!Box 7590"
+            fc.system_version = "8.26"
+        return fc
+
+    fc_mod = types.ModuleType("fritzconnection")
+    fc_mod.FritzConnection = _make_fc
+
+    with patch.dict(sys.modules, {"fritzconnection": fc_mod}):
+        info = await session.async_get_box_info()
+
+    assert info == {"model": "FRITZ!Box 7590", "os_version": "8.26"}
+    assert attempts == [True, False]
+
+
+@pytest.mark.asyncio
 async def test_async_close_does_not_bootstrap_client() -> None:
     """Unload must not create a FritzConnection against an unavailable router."""
     hass = MagicMock()
