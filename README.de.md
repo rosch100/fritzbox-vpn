@@ -108,7 +108,7 @@ Alle Zugangsdaten (Benutzername und Passwort) werden sicher von Home Assistant g
 
 Nach der Konfiguration findest du für jede VPN-Verbindung folgende Entitäten:
 
-Die Entitäts-IDs werden aus dem Namen der VPN-Verbindung (Gerätename) plus einem festen Suffix gebildet: `<device_name_slug>` ist der kleingeschriebene, bindestrichfreie Verbindungsname (z. B. `office_vpn` für „Office VPN“), der Endpunkt-Sensor heißt damit `sensor.office_vpn_endpoint`. Die unten genannte Verbindungs-UID ist Teil der internen `unique_id`, nicht der Entitäts-ID — die tatsächliche Entitäts-ID bei Abweichungen (umbenannte Entitäten, Namenskonflikte) aus Home Assistant übernehmen.
+Die Entitäts-ID setzt sich aus dem kleingeschriebenen, bindestrichfreien Verbindungsnamen (z. B. `office_vpn` für „Office VPN“) und einem festen Suffix zusammen — der Endpunkt-Sensor heißt `sensor.office_vpn_endpoint`. Die Verbindungs-UID ist Teil der internen `unique_id`, nicht der Entitäts-ID; bei Abweichungen die tatsächliche Entitäts-ID aus Home Assistant kopieren.
 
 ### Switch
 - Zweck: VPN-Verbindungen ein- und ausschalten (Aktiviert/Deaktiviert)
@@ -149,11 +149,11 @@ Die Entitäts-IDs werden aus dem Namen der VPN-Verbindung (Gerätename) plus ein
    - Entitäts-ID: `sensor.<device_name_slug>_endpoint`
    - Wert: Der konfigurierte Endpunkt (`wgEndpoint`), sonst die entfernte IP-Adresse (`remoteIp`), sonst `unknown`
 
-5. Anbieter-Sensor (nur mit der optionalen Whois/RDAP-Abfrage)
+5. Anbieter-Sensor (nur bei aktivierter Whois/RDAP-Abfrage)
    - Zweck: Zeigt den Anbieternamen zur Endpunkt-IP aus öffentlichen RDAP-Daten
    - Entitäts-ID: `sensor.<device_name_slug>_provider`
    - Wert: Der Anbieter-/Netzname oder `unknown`, wenn kein Abfrageergebnis vorliegt
-   - Datenschutz: Dieser Sensor existiert nur, wenn Sie „Anbieter über öffentliches Whois/RDAP suchen“ in den Integrationsoptionen ausdrücklich aktiviert haben (standardmäßig deaktiviert). Bei aktivierter Option wird die aufgelöste Endpunkt-IP an rdap.org (und das zuständige Register) gesendet, um den Namen zu ermitteln; Hostnamen werden vorher per DNS aufgelöst.
+   - Datenschutz: Dieser Sensor existiert nur, wenn du „Anbieter über öffentliches Whois/RDAP suchen“ in den Integrationsoptionen ausdrücklich aktivierst (standardmäßig deaktiviert). Die aufgelöste Endpunkt-IP wird dann an rdap.org (und das zuständige Register) gesendet; Hostnamen werden vorher per DNS aufgelöst.
 
 Du kannst diese Entitäten verwenden, um:
 - VPN-Verbindungen ein- und auszuschalten (switch)
@@ -207,7 +207,7 @@ actions:
       message: "VPN {{ states('sensor.<device_name_slug>_status') }} ist nicht verbunden"
 ```
 
-`<device_name_slug>` durch den kleingeschriebenen, bindestrichfreien Verbindungsnamen ersetzen (z. B. `office_vpn` für „Office VPN“) — oder die in Home Assistant angezeigte Entitäts-ID übernehmen. Die Verbindungs-UID (Sensor **Verbindungs-UID** oder Switch-Attribute) ist nicht Teil der Entitäts-ID.
+`<device_name_slug>` durch den kleingeschriebenen, bindestrichfreien Verbindungsnamen ersetzen (z. B. `office_vpn` für „Office VPN“) — oder die in Home Assistant angezeigte Entitäts-ID übernehmen.
 
 ## Diagnose
 

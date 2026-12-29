@@ -108,7 +108,7 @@ All credentials (username and password) are securely stored by Home Assistant:
 
 After configuration, you will find the following entities for each VPN connection:
 
-Entity IDs are generated from the VPN connection (device) name plus a fixed suffix: `<device_name_slug>` is the slugified connection name (e.g. `office_vpn` for a connection named "Office VPN"), so the endpoint sensor is `sensor.office_vpn_endpoint`. The connection UID shown below is part of the internal `unique_id`, not of the entity ID — copy the actual entity ID from Home Assistant if it differs (renamed entities or name clashes).
+Entity IDs combine the slugified connection name (e.g. `office_vpn` for "Office VPN") with a fixed suffix — the endpoint sensor is `sensor.office_vpn_endpoint`. The connection UID is part of the internal `unique_id`, not of the entity ID; copy the actual entity ID from Home Assistant if it differs.
 
 ### Switch
 - Purpose: Turn VPN connections on and off (Enabled/Disabled)
@@ -149,11 +149,11 @@ Entity IDs are generated from the VPN connection (device) name plus a fixed suff
    - Entity ID: `sensor.<device_name_slug>_endpoint`
    - Value: The configured endpoint (`wgEndpoint`), otherwise the remote IP (`remoteIp`), otherwise `unknown`
 
-5. Provider Sensor (only with the opt-in Whois/RDAP lookup enabled)
+5. Provider Sensor (only with the Whois/RDAP lookup enabled)
    - Purpose: Shows the provider name for the endpoint IP from public RDAP data
    - Entity ID: `sensor.<device_name_slug>_provider`
    - Value: The provider/network name, or `unknown` if no lookup result is available
-   - Privacy: This sensor exists only if you explicitly enable "Provider lookup via public Whois/RDAP" in the integration options (disabled by default). When enabled, the resolved endpoint IP is sent to rdap.org (and the responsible registry) to resolve the name; hostnames are resolved via DNS first.
+   - Privacy: This sensor exists only after you explicitly enable "Provider lookup via public Whois/RDAP" in the integration options (off by default). The resolved endpoint IP is then sent to rdap.org (and the responsible registry); hostnames are resolved via DNS first.
 
 You can use these entities to:
 - Turn VPN connections on and off (switch)
@@ -207,7 +207,7 @@ actions:
       message: "VPN {{ states('sensor.<device_name_slug>_status') }} is not connected"
 ```
 
-Replace `<device_name_slug>` with the slugified VPN connection name (e.g. `office_vpn` for "Office VPN") — or copy the entity ID shown in Home Assistant. The connection UID (disabled **Connection UID** sensor or switch attributes) is not part of the entity ID.
+Replace `<device_name_slug>` with the slugified VPN connection name (e.g. `office_vpn` for "Office VPN") — or copy the entity ID shown in Home Assistant.
 
 ## Diagnostics
 
