@@ -458,9 +458,7 @@ class FritzBoxVPNCoordinator(DataUpdateCoordinator):
         instead of ending automatic polls via reauth.
         """
         message = str(error).lower()
-        if re.search(
-            r"(?:login failed|failed to get login page):\s*5\d\d\b", message
-        ):
+        if re.search(r"(?:login failed|failed to get login page):\s*5\d\d\b", message):
             return False
         return any(ind in message for ind in AUTH_INDICATORS)
 

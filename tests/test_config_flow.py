@@ -135,9 +135,7 @@ async def test_user_flow_shows_form_when_autoconfig_host_configured(
         CONF_USERNAME: MOCK_USERNAME,
         CONF_PASSWORD: MOCK_PASSWORD,
     }
-    validate_input = AsyncMock(
-        return_value={"title": f"Fritz!Box VPN ({MOCK_HOST})"}
-    )
+    validate_input = AsyncMock(return_value={"title": f"Fritz!Box VPN ({MOCK_HOST})"})
     with (
         patch(
             "custom_components.fritzbox_vpn.config_flow.get_existing_fritz_config",

@@ -343,12 +343,10 @@ def test_undecorated_device_name_requires_our_model() -> None:
     """Genuine suffix names survive; our decorated names strip only by model."""
     assert undecorated_device_name("Office (IPSec)", MODEL_IPSEC_VPN) == "Office"
     assert (
-        undecorated_device_name("Office (WireGuard)", MODEL_WIREGUARD_VPN)
-        == "Office"
+        undecorated_device_name("Office (WireGuard)", MODEL_WIREGUARD_VPN) == "Office"
     )
     assert (
-        undecorated_device_name("Office (IPSec)", "FRITZ!Box 7590")
-        == "Office (IPSec)"
+        undecorated_device_name("Office (IPSec)", "FRITZ!Box 7590") == "Office (IPSec)"
     )
     assert undecorated_device_name("Office (IPSec)", None) == "Office (IPSec)"
     assert protocol_for_device_model(MODEL_IPSEC_VPN) == "IPSec"

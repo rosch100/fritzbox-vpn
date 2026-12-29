@@ -166,7 +166,9 @@ def connection_names_from_devices(hass: HomeAssistant, entry_id: str) -> dict[st
     """
     return {
         uid: name
-        for uid, (name, _protocol) in connection_keys_from_devices(hass, entry_id).items()
+        for uid, (name, _protocol) in connection_keys_from_devices(
+            hass, entry_id
+        ).items()
     }
 
 
@@ -220,9 +222,7 @@ def superseded_connection_uids(
                 continue
             protocol = keys[uid][1]
             if any(
-                protocol is None
-                or live_protocol is None
-                or protocol == live_protocol
+                protocol is None or live_protocol is None or protocol == live_protocol
                 for live_protocol in live_protocols
             ):
                 superseded.add(uid)
