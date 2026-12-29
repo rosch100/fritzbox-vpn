@@ -274,6 +274,7 @@ async def test_session_rest_500_falls_back_to_data_lua() -> None:
         [
             *_login_sequence(),
             MockAiohttpResponse(500, text="internal error"),
+            *_login_sequence(),
             json_response(MOCK_DATA_LUA_JSON),
         ]
     )
@@ -292,6 +293,7 @@ async def test_session_cached_rest_500_falls_back_to_data_lua() -> None:
         [
             *_login_sequence(),
             MockAiohttpResponse(500, text="internal error"),
+            *_login_sequence(),
             json_response(MOCK_DATA_LUA_JSON),
         ]
     )

@@ -448,6 +448,10 @@ class FritzBoxVPNSession:
                 )
                 failed_mode = preferred
                 self._listing_mode = None
+                # Status validation invalidated the session (protocol
+                # reset); rebuild SID/protocol before the legacy attempt
+                # so HTTP-only boxes stay reachable.
+                session, sid = await self.async_get_session()
             else:
                 if result is not None:
                     return result
@@ -473,6 +477,8 @@ class FritzBoxVPNSession:
                 _LOGGER.warning(
                     "VPN REST listing failed (%s); trying legacy listing", err
                 )
+                # Rebuild the invalidated session (see preferred branch).
+                session, sid = await self.async_get_session()
                 continue
             if result is not None:
                 if self.include_ipsec and mode != LISTING_MODE_REST:
