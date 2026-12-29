@@ -136,6 +136,27 @@ async def test_coordinator_login_failed_raises_config_entry_auth_failed(hass) ->
 
 
 @pytest.mark.asyncio
+async def test_coordinator_login_http_5xx_is_transient(hass) -> None:
+    """HTTP 5xx login failures retry via UpdateFailed instead of reauth."""
+    for status in (500, 502, 503):
+        coordinator = FritzBoxVPNCoordinator(
+            hass,
+            {"host": MOCK_HOST, "username": "u", "password": "p"},
+            None,
+            "entry-1",
+        )
+        coordinator.fritz_session.async_get_vpn_connections = AsyncMock(
+            side_effect=ConnectionError(f"Login failed: {status}")
+        )
+        with (
+            patch.object(coordinator, "_schedule_reauth") as schedule_reauth,
+            pytest.raises(UpdateFailed),
+        ):
+            await coordinator._async_update_data()
+        schedule_reauth.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_coordinator_unexpected_auth_error_raises_auth_failed(hass) -> None:
     """Credential errors via the generic except branch also raise auth-failed."""
     coordinator = FritzBoxVPNCoordinator(
