@@ -38,6 +38,28 @@ jobs:
             exit 1
           fi
 
+      # publish-pypi.yml runs in parallel on the same tag; the HACS release
+      # must not become available before the pinned library version is
+      # installable from PyPI.
+      - name: Wait for pinned library version on PyPI
+        run: |
+          PIN="$(python3 -c "import json; reqs=json.load(open('custom_components/fritzbox_vpn/manifest.json')).get('requirements',[]); pins=[r.split('==',1)[1] for r in reqs if r.startswith('fritzboxvpn==')]; print(pins[0] if pins else '')")"
+          if [ -z "$PIN" ]; then
+            echo "No fritzboxvpn pin in manifest.json; skipping PyPI gate"
+            exit 0
+          fi
+          URL="https://pypi.org/pypi/fritzboxvpn/${PIN}/json"
+          for attempt in $(seq 1 36); do
+            if curl -sf -o /dev/null "$URL"; then
+              echo "fritzboxvpn==${PIN} is available on PyPI"
+              exit 0
+            fi
+            echo "fritzboxvpn==${PIN} not on PyPI yet (attempt ${attempt}/36), waiting 10s..."
+            sleep 10
+          done
+          echo "fritzboxvpn==${PIN} did not become available on PyPI in time"
+          exit 1
+
       - name: Create or update GitHub Release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
