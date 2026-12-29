@@ -189,7 +189,7 @@ class FritzBoxVPNEndpointSensor(FritzBoxVPNEntity, SensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Full endpoint also when the state value had to be truncated."""
-        attributes = dict(super().extra_state_attributes)
+        attributes = dict(super().extra_state_attributes or {})
         conn = self._vpn_connection()
         if conn is not None:
             endpoint = connection_endpoint(conn)
@@ -232,7 +232,7 @@ class FritzBoxVPNProviderSensor(FritzBoxVPNEntity, SensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Full provider name also when the state value had to be truncated."""
-        attributes = dict(super().extra_state_attributes)
+        attributes = dict(super().extra_state_attributes or {})
         provider = self.coordinator.get_vpn_provider(self._connection_uid)
         if provider:
             attributes[ATTR_PROVIDER] = provider
