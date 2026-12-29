@@ -79,7 +79,9 @@ Tests: `tests/test_whois.py` (neu).
   Top-Level-`name`; getrimmt, sonst `None`. Defekte Strukturen → `None`.
 - `async_fetch_provider_name(session, ip) -> str | None`:
   `GET https://rdap.org/ip/{ip}` mit `ClientTimeout(total=5)`; Antwort per
-  `text()` + `json.loads` lesen. HTTP ≠ 200 → `None` (definitiv).
+  `text()` + `json.loads` lesen. HTTP 404 → `None` (definitiv); HTTP
+  429/5xx und sonstige Status werden als Ausnahme durchgereicht
+  (nicht gecached; nächster Poll versucht es erneut).
   `aiohttp.ClientError`, Timeout und JSON-Fehler werden **nicht** geschluckt,
   sondern durchgereicht (Vertrag: Coordinator fängt und cached nicht).
 - `async_resolve_global_ips(hass, host) -> list[str]`: bleibt global
@@ -115,8 +117,9 @@ Tests: `tests/test_whois.py` bzw. Coordinator-Tests.
   Verbindung **in eigenem `try/except Exception`** (mit Warn-Log):
   Endpunkt (`connection_endpoint`) → Host (`endpoint_host`) → Cache →
   bei Miss globale IPs auflösen, je IP bis zum ersten Namen RDAP fragen;
-  definitive Ergebnisse (auch leere globale Liste / HTTP ≠ 200 / kein Name)
-  cachen, Ausnahmen **nicht** cachen. Ergebnis als `provider_name` setzen
+  definitive Ergebnisse (auch leere globale Liste / HTTP 404 / 200 ohne
+  Name) cachen, Ausnahmen – auch transiente Status wie 429/5xx –
+  **nicht** cachen. Ergebnis als `provider_name` setzen
   oder den Schlüssel entfernen. Läuft in `_async_update_data` nach
   erfolgreichem FritzBox-Fetch **vor** der Rückgabe; die Anreicherung
   selbst wirft nie (der breite `except`-Zweig von `_async_update_data`
