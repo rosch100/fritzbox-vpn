@@ -81,7 +81,7 @@ Je Verbindung:
 | Anbieter-Sensor (`sensor.<device_name_slug>_provider`, optional) | Anbietername zur Endpunkt-IP aus öffentlichen RDAP-Daten |
 | UID-/VPN-UID-Sensoren (standardmäßig deaktiviert) | Interne Verbindungs-IDs |
 
-Entitäts-IDs verwenden den slugifizierten Gerätenamen inklusive Protokollsuffix (z. B. `sensor.office_vpn_wireguard_endpoint`; IPSec: `sensor.office_vpn_ipsec_endpoint`). Die UID steckt in der internen `unique_id` — bei Abweichung die tatsächliche Entitäts-ID aus Home Assistant kopieren.
+Entitäts-IDs entstehen aus dem Verbindungsnamen in Kleinbuchstaben (Leerzeichen werden Unterstriche) inklusive Protokollsuffix, z. B. `sensor.office_vpn_wireguard_endpoint`; IPSec: `sensor.office_vpn_ipsec_endpoint`. Die UID steckt in der internen `unique_id` — bei Abweichung die tatsächliche Entitäts-ID aus Home Assistant kopieren.
 
 Der Anbieter-Sensor existiert nur mit aktivierter Option **„Endpunkt-Anbieter über öffentliches Whois/RDAP suchen“** (standardmäßig aus). Die aufgelöste Endpunkt-IP geht dann an den zuständigen regionalen RDAP-Server (Auswahl über die IANA-RDAP-Bootstrapdatei); Hostnamen werden vorher per DNS aufgelöst.
 
@@ -111,7 +111,7 @@ actions:
       message: "VPN {{ states('sensor.<device_name_slug>_status') }} ist nicht verbunden"
 ```
 
-`<device_name_slug>` durch den slugifizierten Verbindungsnamen inklusive Protokollsuffix ersetzen (z. B. `office_vpn_wireguard`) — oder die Entitäts-ID aus Home Assistant kopieren.
+`<device_name_slug>` durch den Verbindungsnamen in Kleinbuchstaben mit Unterstrichen ersetzen, inklusive Protokollsuffix (z. B. `office_vpn_wireguard`) — oder die Entitäts-ID aus Home Assistant kopieren.
 
 ## Diagnose und Support
 

@@ -81,7 +81,7 @@ Per connection:
 | Provider sensor (`sensor.<device_name_slug>_provider`, opt-in) | Provider name for the endpoint IP from public RDAP data |
 | UID / VPN UID sensors (disabled by default) | Internal connection identifiers |
 
-Entity IDs use the slugified device name including the protocol suffix (e.g. `sensor.office_vpn_wireguard_endpoint`; IPSec: `sensor.office_vpn_ipsec_endpoint`). The UID is part of the internal `unique_id` — copy the actual entity ID from Home Assistant if it differs.
+Entity IDs are built from the connection name in lower case (spaces become underscores), including the protocol suffix, e.g. `sensor.office_vpn_wireguard_endpoint`; IPSec: `sensor.office_vpn_ipsec_endpoint`. The UID is part of the internal `unique_id` — copy the actual entity ID from Home Assistant if it differs.
 
 The provider sensor exists only with **“Look up endpoint provider via public Whois/RDAP”** enabled in the options (off by default). The resolved endpoint IP is then sent to the responsible regional RDAP server (selected via the IANA RDAP bootstrap); hostnames are resolved via DNS first.
 
@@ -111,7 +111,7 @@ actions:
       message: "VPN {{ states('sensor.<device_name_slug>_status') }} is not connected"
 ```
 
-Replace `<device_name_slug>` with the slugified connection name including protocol suffix (e.g. `office_vpn_wireguard`) — or copy the entity ID from Home Assistant.
+Replace `<device_name_slug>` with the connection name in lower case with underscores, including the protocol suffix (e.g. `office_vpn_wireguard`) — or copy the entity ID from Home Assistant.
 
 ## Diagnostics and support
 
