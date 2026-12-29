@@ -4,11 +4,14 @@ from typing import Any
 
 from fritzboxvpn import API_KEY_UID, connection_endpoint
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
+from homeassistant.const import MAX_LENGTH_STATE_STATE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import (
+    ATTR_ENDPOINT,
+    ATTR_PROVIDER,
     UNIQUE_ID_SUFFIX_ENDPOINT,
     UNIQUE_ID_SUFFIX_PROVIDER,
     UNIQUE_ID_SUFFIX_STATUS,
@@ -170,11 +173,29 @@ class FritzBoxVPNEndpointSensor(FritzBoxVPNEntity, SensorEntity):
 
     @property
     def native_value(self) -> str | None:
-        """Configured endpoint (wgEndpoint), else remote IP, else unknown."""
+        """Configured endpoint (wgEndpoint), else remote IP, else unknown.
+
+        Truncated to the HA state length limit; the full value stays
+        available in the ``endpoint`` attribute.
+        """
         conn = self._vpn_connection()
         if conn is None:
             return None
-        return connection_endpoint(conn)
+        endpoint = connection_endpoint(conn)
+        if endpoint is None:
+            return None
+        return endpoint[:MAX_LENGTH_STATE_STATE]
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Full endpoint also when the state value had to be truncated."""
+        attributes = dict(super().extra_state_attributes)
+        conn = self._vpn_connection()
+        if conn is not None:
+            endpoint = connection_endpoint(conn)
+            if endpoint:
+                attributes[ATTR_ENDPOINT] = endpoint
+        return attributes
 
 
 class FritzBoxVPNProviderSensor(FritzBoxVPNEntity, SensorEntity):
@@ -198,5 +219,21 @@ class FritzBoxVPNProviderSensor(FritzBoxVPNEntity, SensorEntity):
 
     @property
     def native_value(self) -> str | None:
-        """Endpoint provider name from the coordinator lookup, else unknown."""
-        return self.coordinator.get_vpn_provider(self._connection_uid)
+        """Endpoint provider name from the coordinator lookup, else unknown.
+
+        Truncated to the HA state length limit; the full value stays
+        available in the ``provider`` attribute.
+        """
+        provider = self.coordinator.get_vpn_provider(self._connection_uid)
+        if provider is None:
+            return None
+        return provider[:MAX_LENGTH_STATE_STATE]
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Full provider name also when the state value had to be truncated."""
+        attributes = dict(super().extra_state_attributes)
+        provider = self.coordinator.get_vpn_provider(self._connection_uid)
+        if provider:
+            attributes[ATTR_PROVIDER] = provider
+        return attributes
