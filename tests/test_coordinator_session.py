@@ -329,8 +329,12 @@ async def test_wireguard_toggle_keeps_int_body_in_ipsec_mode() -> None:
 
 
 @pytest.mark.asyncio
-async def test_ipsec_mode_falls_back_to_wireguard_on_older_firmware() -> None:
-    """Legacy firmware without the REST endpoint retains WireGuard support."""
+async def test_ipsec_mode_requires_rest_endpoint_without_fallback() -> None:
+    """Without the REST endpoint (FRITZ!OS < 8.40) IPSec mode fails explicitly.
+
+    There is no legacy data.lua fallback in IPSec mode; the queued data.lua
+    payload must remain unused.
+    """
     http = QueuedAiohttpSession(
         [
             *_login_sequence(),
@@ -341,7 +345,9 @@ async def test_ipsec_mode_falls_back_to_wireguard_on_older_firmware() -> None:
     fb = FritzBoxVPNSession(
         http, MOCK_HOST, MOCK_USERNAME, MOCK_PASSWORD, include_ipsec=True
     )
-    assert "conn-abc" in await fb.async_get_vpn_connections()
+    with pytest.raises(ConnectionError, match="FRITZ!OS 8.40 or newer is required"):
+        await fb.async_get_vpn_connections()
+    assert all("data.lua" not in url for _, url, _ in http.requests)
 
 
 @pytest.mark.asyncio

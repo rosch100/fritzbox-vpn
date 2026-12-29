@@ -36,12 +36,12 @@ The **Fritz!Box VPN** {% term integration %} controls **WireGuard VPN** connecti
 
 ## Supported devices
 
-- **FRITZ!Box routers** with **WireGuard VPN** support in Fritz!OS (for example FRITZ!Box 7590, 7530 AX, 6690, 4060 when WireGuard is available in the web UI)
+- **FRITZ!Box routers** with **WireGuard VPN** support in Fritz!OS **8.40 or newer** (for example FRITZ!Box 7590, 7530 AX, 6690, 4060 when WireGuard is available in the web UI)
 - **FRITZ!Repeater** and other non-router FRITZ! products are **not** discovered by this integration (only FRITZ!Box routers)
 
 ## Known limitations
 
-- **IPSec user connections only, via the REST API** — IPSec user connections are exposed only where FRITZ!OS provides the VPN REST API. Site-to-site IPSec and OpenVPN connections are not exposed. On older firmware without that endpoint, only WireGuard listing falls back to the legacy API, and switching connections on or off is unavailable
+- **Minimum FRITZ!OS 8.40** — the VPN REST API is required to list and switch connections; older firmware is not supported and there is no legacy fallback. Site-to-site IPSec and OpenVPN connections are not exposed
 - One config entry per FRITZ!Box router (unique by device UUID or host)
 
 ## Prerequisites

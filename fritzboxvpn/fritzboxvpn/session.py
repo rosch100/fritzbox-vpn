@@ -39,6 +39,7 @@ from .const import (
     ERROR_MSG_INVALID_SID_HTML,
     ERROR_MSG_LOGIN_FAILED_SID,
     ERROR_MSG_VPN_PAYLOAD_MISSING,
+    ERROR_MSG_VPN_REST_UNAVAILABLE,
     HEADER_CLIENT_NAME,
     HEADER_VALUE_APPLICATION_JSON,
     HEADER_VALUE_CLIENT_NAME,
@@ -427,6 +428,17 @@ class FritzBoxVPNSession:
     async def _fetch_vpn_connections_once(self) -> dict[str, Any]:
         """Single VPN connections request; raises on outage/missing payload."""
         session, sid = await self.async_get_session()
+
+        if self.include_ipsec:
+            # IPSec user connections exist only on the FRITZ!OS 8.40+ REST
+            # endpoint. No legacy fallback: a missing endpoint is an explicit
+            # error instead of silently listing WireGuard connections only.
+            result = await self._fetch_vpn_connections_via_rest(session, sid)
+            if result is None:
+                self.invalidate_session()
+                raise ConnectionError(ERROR_MSG_VPN_REST_UNAVAILABLE)
+            return result
+
         preferred = self._listing_mode
 
         if preferred is not None:
@@ -435,15 +447,7 @@ class FritzBoxVPNSession:
                 return result
             self._listing_mode = None
 
-        # The legacy WireGuard page cannot list IPSec connections. Prefer the
-        # unified endpoint when IPSec is requested, while preserving support for
-        # older firmware that only exposes the legacy WireGuard page.
-        modes = (
-            tuple(reversed(LISTING_PROBE_ORDER))
-            if self.include_ipsec
-            else LISTING_PROBE_ORDER
-        )
-        for mode in modes:
+        for mode in LISTING_PROBE_ORDER:
             if mode == preferred:
                 continue
             result = await self._fetch_listing_by_mode(mode, session, sid)
