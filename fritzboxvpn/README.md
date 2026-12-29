@@ -5,6 +5,7 @@ Async Python library for the AVM Fritz!Box Web UI API (WireGuard and supported I
 Used by the Home Assistant `fritzbox_vpn` integration (HACS and Core).
 
 Set `include_ipsec=True` on `FritzBoxVPNSession` to include IPSec user
-connections from the FRITZ!OS VPN REST API. This mode requires that endpoint
-(FRITZ!OS 8.40 or newer) and raises an explicit error when it is unavailable;
-there is no legacy fallback in this mode.
+connections from the FRITZ!OS VPN REST API (FRITZ!OS 8.40 or newer). Where
+that endpoint is unavailable, listing falls back to the legacy WireGuard API
+(tested from FRITZ!OS 8.25) with a warning; IPSec user connections are then
+unavailable.

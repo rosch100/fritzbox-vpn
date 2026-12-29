@@ -1,5 +1,6 @@
 """Integration-style tests for FritzBoxVPNSession HTTP flows."""
 
+import logging
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -329,11 +330,14 @@ async def test_wireguard_toggle_keeps_int_body_in_ipsec_mode() -> None:
 
 
 @pytest.mark.asyncio
-async def test_ipsec_mode_requires_rest_endpoint_without_fallback() -> None:
-    """Without the REST endpoint (FRITZ!OS < 8.40) IPSec mode fails explicitly.
+async def test_ipsec_mode_falls_back_to_wireguard_on_older_firmware(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Legacy firmware without the REST endpoint retains WireGuard support.
 
-    There is no legacy data.lua fallback in IPSec mode; the queued data.lua
-    payload must remain unused.
+    The fallback must be explicit: REST is probed first (404), then the
+    legacy listing is used with a warning instead of silently hiding that
+    IPSec user connections are unavailable.
     """
     http = QueuedAiohttpSession(
         [
@@ -345,9 +349,14 @@ async def test_ipsec_mode_requires_rest_endpoint_without_fallback() -> None:
     fb = FritzBoxVPNSession(
         http, MOCK_HOST, MOCK_USERNAME, MOCK_PASSWORD, include_ipsec=True
     )
-    with pytest.raises(ConnectionError, match="FRITZ!OS 8.40 or newer is required"):
-        await fb.async_get_vpn_connections()
-    assert all("data.lua" not in url for _, url, _ in http.requests)
+    with caplog.at_level(logging.WARNING, logger="fritzboxvpn.session"):
+        assert "conn-abc" in await fb.async_get_vpn_connections()
+    assert "using legacy WireGuard listing" in caplog.text
+    # REST (GET .../vpn) is probed before the legacy data.lua POST.
+    urls = [url for _, url, _ in http.requests]
+    assert urls.index(next(u for u in urls if u.endswith("/vpn"))) < urls.index(
+        next(u for u in urls if "data.lua" in u)
+    )
 
 
 @pytest.mark.asyncio

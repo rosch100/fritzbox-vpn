@@ -39,7 +39,6 @@ from .const import (
     ERROR_MSG_INVALID_SID_HTML,
     ERROR_MSG_LOGIN_FAILED_SID,
     ERROR_MSG_VPN_PAYLOAD_MISSING,
-    ERROR_MSG_VPN_REST_UNAVAILABLE,
     HEADER_CLIENT_NAME,
     HEADER_VALUE_APPLICATION_JSON,
     HEADER_VALUE_CLIENT_NAME,
@@ -428,17 +427,6 @@ class FritzBoxVPNSession:
     async def _fetch_vpn_connections_once(self) -> dict[str, Any]:
         """Single VPN connections request; raises on outage/missing payload."""
         session, sid = await self.async_get_session()
-
-        if self.include_ipsec:
-            # IPSec user connections exist only on the FRITZ!OS 8.40+ REST
-            # endpoint. No legacy fallback: a missing endpoint is an explicit
-            # error instead of silently listing WireGuard connections only.
-            result = await self._fetch_vpn_connections_via_rest(session, sid)
-            if result is None:
-                self.invalidate_session()
-                raise ConnectionError(ERROR_MSG_VPN_REST_UNAVAILABLE)
-            return result
-
         preferred = self._listing_mode
 
         if preferred is not None:
@@ -447,11 +435,26 @@ class FritzBoxVPNSession:
                 return result
             self._listing_mode = None
 
-        for mode in LISTING_PROBE_ORDER:
+        # IPSec user connections exist only on the FRITZ!OS 8.40+ REST
+        # endpoint, so probe it first in IPSec mode. Older firmware (for
+        # example 8.25) falls back to the legacy WireGuard listing; that
+        # fallback is explicit (warning below), never silent.
+        modes = (
+            tuple(reversed(LISTING_PROBE_ORDER))
+            if self.include_ipsec
+            else LISTING_PROBE_ORDER
+        )
+        for mode in modes:
             if mode == preferred:
                 continue
             result = await self._fetch_listing_by_mode(mode, session, sid)
             if result is not None:
+                if self.include_ipsec and mode != LISTING_MODE_REST:
+                    _LOGGER.warning(
+                        "VPN REST endpoint unavailable; using legacy WireGuard "
+                        "listing without IPSec user connections (full support "
+                        "requires FRITZ!OS 8.40 or newer)"
+                    )
                 self._listing_mode = mode
                 return result
 

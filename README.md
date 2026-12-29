@@ -58,7 +58,7 @@ Beta releases are published as GitHub Pre-releases (tags like `v0.10.0b1`).
    - Password: Your FritzBox password
 4. Click Submit
 
-The integration detects WireGuard VPN connections and IPSec user VPN connections exposed by the FRITZ!OS VPN REST API, and creates a switch entity for each. Listing and switching use that REST endpoint exclusively, so FRITZ!OS 8.40 or newer is required (see Requirements); older firmware is not supported and setup fails with an explicit error instead of a legacy fallback.
+The integration detects WireGuard VPN connections and IPSec user VPN connections exposed by the FRITZ!OS VPN REST API, and creates a switch entity for each. Where the REST endpoint is unavailable (firmware older than 8.40, tested from 8.25), WireGuard listing falls back to the legacy API with a warning in the log; IPSec user connections require the REST endpoint, and switching uses the REST endpoint as well.
 
 ### Update Interval Configuration
 
@@ -222,7 +222,7 @@ Under **Settings → Devices & Services → Fritz!Box VPN → ⋮ → Download d
 ## Requirements
 
 - AVM FritzBox with WireGuard VPN support
-- FRITZ!OS 8.40 or newer (VPN REST API required; older firmware is not supported)
+- FRITZ!OS 8.25 or newer (tested); full IPSec/REST support requires FRITZ!OS 8.40 or newer
 - FritzBox firmware with WireGuard enabled
 - User with appropriate permissions on the FritzBox
 - **TR-064 must be enabled** in the FritzBox settings (required for API access)

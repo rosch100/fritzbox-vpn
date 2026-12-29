@@ -28,7 +28,7 @@ HEADER_VALUE_CLIENT_NAME = "WebGUI"
 LISTING_MODE_DATA_LUA = "data_lua"
 LISTING_MODE_REST = "rest"
 # WireGuard-only listing: prefer legacy data.lua, then FRITZ!OS 8.40+ REST.
-# IPSec mode does not use this order; it requires the REST endpoint (8.40+).
+# IPSec mode probes REST first and falls back to data.lua with a warning.
 LISTING_PROBE_ORDER = (LISTING_MODE_DATA_LUA, LISTING_MODE_REST)
 
 DEFAULT_TIMEOUT = 10
@@ -66,9 +66,6 @@ ERROR_MSG_INVALID_SID_403 = "Invalid SID (HTTP 403)"
 ERROR_MSG_INVALID_SID_HTML = "Invalid SID (HTML response)"
 ERROR_MSG_VPN_PAYLOAD_MISSING = (
     "VPN connections payload missing from Fritz!Box response"
-)
-ERROR_MSG_VPN_REST_UNAVAILABLE = (
-    "VPN REST endpoint unavailable; FRITZ!OS 8.40 or newer is required"
 )
 ERROR_MSG_LOGIN_FAILED_SID = (
     "Login failed: Invalid SID. This can be caused by: "
