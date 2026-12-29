@@ -1,9 +1,11 @@
-"""Brand assets shipped with the integration (official fritzbox_vpn artwork).
+"""Brand assets shipped with the integration (official FritzBox artwork).
 
-The files are byte-identical copies of the domain's entry in the official
-Home Assistant brands repository (custom_integrations/fritzbox_vpn).
-Since HA 2026.3.0 custom integrations ship their brand icons locally;
-dark variants exist only if the catalog entry provides them.
+The files are byte-identical copies of the shared FritzBox entry in the
+official Home Assistant brands repository (core_brands/fritzbox) — the
+same artwork used by the fritz, fritzbox and fritzbox_callmonitor core
+integrations. Since HA 2026.3.0 custom integrations ship their brand
+icons locally; dark variants exist only if the catalog entry provides
+them (the shared FritzBox entry does).
 """
 
 import struct
@@ -31,6 +33,14 @@ def test_brand_icon_files_exist_and_are_square() -> None:
 
 
 def test_brand_logo_files_exist_with_catalog_dimensions() -> None:
-    """Logo dimensions are pinned to the catalog entry (256px / 512px wide)."""
-    assert _png_dimensions(BRAND_DIR / "logo.png") == (256, 171)
-    assert _png_dimensions(BRAND_DIR / "logo@2x.png") == (512, 341)
+    """Logo dimensions are pinned to the catalog entry (256px / 512px high)."""
+    assert _png_dimensions(BRAND_DIR / "logo.png") == (876, 256)
+    assert _png_dimensions(BRAND_DIR / "logo@2x.png") == (1753, 512)
+
+
+def test_brand_dark_variant_files_exist_with_catalog_dimensions() -> None:
+    """Dark variants mirror the light set dimensions of the catalog entry."""
+    assert _png_dimensions(BRAND_DIR / "dark_icon.png") == (256, 256)
+    assert _png_dimensions(BRAND_DIR / "dark_icon@2x.png") == (512, 512)
+    assert _png_dimensions(BRAND_DIR / "dark_logo.png") == (876, 256)
+    assert _png_dimensions(BRAND_DIR / "dark_logo@2x.png") == (1753, 512)
